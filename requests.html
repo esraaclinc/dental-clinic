@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>الطلبات — عيادة د. إسراء عبدالحافظ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#F7F3EA; --surface:#FFFFFF; --line:#E8DFC9; --teal:#B8912F; --teal-deep:#2A2A2C;
+    --teal-soft:#FBF3DE; --ink:#26221B; --ink-soft:#8A7F68; --gold:#C9A227;
+    --danger:#B5493F; --danger-soft:#FBEAE8; --ok:#2C7A3D; --ok-soft:#E1F3E1;
+    --radius:14px; --shadow:0 4px 20px rgba(42,42,44,0.10);
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);font-family:'IBM Plex Sans Arabic','Cairo',sans-serif;color:var(--ink);min-height:100vh;}
+  .wrap{max-width:760px;margin:0 auto;padding:18px 14px 60px;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--teal-deep);color:#fff;border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow);}
+  .topbar h1{font-family:'Cairo',sans-serif;font-size:17px;margin:0;font-weight:800;}
+  .topbar .sub{font-size:11.5px;color:#C9C3B4;display:block;margin-top:2px;}
+  .topbar-user{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .role-pill{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);color:#fff;font-size:11.5px;padding:5px 10px;border-radius:999px;font-family:'Cairo',sans-serif;}
+  .logout-btn{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.25);color:#fff;font-family:'Cairo',sans-serif;font-size:12px;padding:7px 11px;border-radius:9px;cursor:pointer;}
+  .logout-btn:hover{background:rgba(255,255,255,.2);}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px;margin-top:16px;}
+  .panel h2{font-family:'Cairo',sans-serif;font-size:15.5px;margin:0 0 12px;color:var(--teal-deep);}
+  textarea,input[type=text],input[type=password]{width:100%;border:1.5px solid var(--line);border-radius:11px;padding:11px 12px;font-family:'IBM Plex Sans Arabic',sans-serif;font-size:13.5px;color:var(--ink);background:#fff;resize:vertical;}
+  textarea:focus,input:focus{outline:none;border-color:var(--teal);}
+  .btn{border:none;border-radius:11px;padding:11px 18px;font-family:'Cairo',sans-serif;font-weight:700;font-size:13.5px;cursor:pointer;}
+  .btn-main{background:var(--teal);color:#fff;}
+  .btn-main:hover{background:#a37f26;}
+  .btn-ghost{background:var(--teal-soft);color:var(--teal-deep);border:1px solid var(--line);}
+  .btn-ghost:hover{background:#f6ead0;}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  .muted{color:var(--ink-soft);font-size:12px;}
+  .req{border:1px solid var(--line);border-radius:12px;padding:12px 13px;margin-bottom:10px;background:#fff;}
+  .req.done{background:var(--ok-soft);border-color:#CBE8CB;}
+  .req-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;}
+  .who{font-family:'Cairo',sans-serif;font-weight:700;font-size:13px;color:var(--teal-deep);}
+  .when{font-size:11.5px;color:var(--ink-soft);}
+  .req-text{font-size:13.5px;line-height:1.75;margin:8px 0 10px;white-space:pre-wrap;word-break:break-word;}
+  .chip{font-size:11px;padding:3px 9px;border-radius:999px;font-family:'Cairo',sans-serif;}
+  .chip-open{background:var(--teal-soft);color:#8a6a12;border:1px solid var(--line);}
+  .chip-done{background:var(--ok-soft);color:var(--ok);border:1px solid #CBE8CB;}
+  .empty{text-align:center;color:var(--ink-soft);font-size:13px;padding:22px 0;}
+  .login-screen{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;}
+  .login-card{background:var(--surface);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:26px 22px;width:100%;max-width:380px;}
+  .login-card h2{font-family:'Cairo',sans-serif;font-size:18px;margin:0 0 4px;color:var(--teal-deep);text-align:center;}
+  .login-card p{font-size:12px;color:var(--ink-soft);text-align:center;margin:0 0 18px;}
+  .field{margin-bottom:12px;}
+  .field label{display:block;font-size:12px;color:var(--ink-soft);margin-bottom:5px;font-family:'Cairo',sans-serif;}
+  .err{display:none;background:var(--danger-soft);color:var(--danger);border-radius:9px;padding:9px 11px;font-size:12.5px;margin-bottom:12px;}
+  .app-hidden{display:none;}
+  .spacer{height:8px;}
+</style>
+</head>
+<body>
+
+<div id="login-screen" class="login-screen">
+  <div class="login-card">
+    <h2>الطلبات</h2>
+    <p>عيادة د. إسراء عبدالحافظ</p>
+    <div class="err" id="login-error"></div>
+    <div class="field">
+      <label>اسم المستخدم</label>
+      <input id="login-user" type="text" autocomplete="username" placeholder="مثال: esraa">
+    </div>
+    <div class="field">
+      <label>كلمة المرور</label>
+      <input id="login-pass" type="password" autocomplete="current-password">
+    </div>
+    <button class="btn btn-main" style="width:100%;" id="login-btn">دخول</button>
+    <div style="text-align:center;margin-top:14px;">
+      <a href="index.html" class="muted" style="text-decoration:none;">→ رجوع للنظام</a>
+    </div>
+  </div>
+</div>
+
+<div id="app-root" class="wrap app-hidden">
+  <div class="topbar">
+    <div>
+      <h1>الطلبات</h1>
+      <span class="sub">عيادة د. إسراء عبدالحافظ</span>
+    </div>
+    <div class="topbar-user">
+      <span class="role-pill" id="who-pill">—</span>
+      <button class="logout-btn" onclick="location.href='index.html'">النظام</button>
+      <button class="logout-btn" onclick="logout()">تسجيل خروج</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>طلب جديد</h2>
+    <textarea id="new-text" rows="3" placeholder="اكتبي الطلب هنا... (مثال: عايزة أضيف خانة ملاحظات في كارت المريض)"></textarea>
+    <div class="spacer"></div>
+    <div class="row">
+      <button class="btn btn-main" id="add-btn">أضف الطلب</button>
+      <span class="muted" id="add-status"></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+      <h2 style="margin:0;">كل الطلبات</h2>
+      <div class="row">
+        <button class="btn btn-ghost" id="filter-open" style="padding:7px 12px;font-size:12px;">المفتوحة</button>
+        <button class="btn btn-ghost" id="filter-all" style="padding:7px 12px;font-size:12px;">الكل</button>
+      </div>
+    </div>
+    <div id="list"><div class="empty">جاري التحميل…</div></div>
+  </div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyD0nLF1lFKNOldhEgk37ExssWykjhmJm54",
+  authDomain: "esraa-dental-clinic.firebaseapp.com",
+  projectId: "esraa-dental-clinic",
+  storageBucket: "esraa-dental-clinic.firebasestorage.app",
+  messagingSenderId: "486768015491",
+  appId: "1:486768015491:web:b62dc28f021aae96f783b6"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+const FAKE_EMAIL_DOMAIN = '@esraa-dental-clinic.local';
+const COLLECTION = 'requests';
+
+let currentUid = null, currentName = '';
+let allRequests = [];
+let filterMode = 'open';
+let unsub = null;
+
+function resolveLoginEmail(input){
+  input = (input||'').trim();
+  return input.includes('@') ? input : input + FAKE_EMAIL_DOMAIN;
+}
+function escapeHtml(str){ return String(str||'').replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+function fmtWhen(ts){
+  if(!ts) return '';
+  const d = ts.toDate ? ts.toDate() : new Date(ts);
+  if(isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'});
+}
+
+document.getElementById('login-btn').addEventListener('click', async ()=>{
+  const err = document.getElementById('login-error');
+  err.style.display = 'none';
+  const raw = document.getElementById('login-user').value.trim();
+  const pass = document.getElementById('login-pass').value;
+  if(!raw || !pass){ err.textContent = 'اكتبي اسم المستخدم وكلمة المرور'; err.style.display = 'block'; return; }
+  try{
+    await auth.signInWithEmailAndPassword(resolveLoginEmail(raw), pass);
+  }catch(e){
+    err.textContent = 'اسم المستخدم أو كلمة المرور غير صحيحة';
+    err.style.display = 'block';
+  }
+});
+document.getElementById('login-pass').addEventListener('keydown', e=>{ if(e.key === 'Enter') document.getElementById('login-btn').click(); });
+function logout(){ auth.signOut(); }
+
+auth.onAuthStateChanged(async (user)=>{
+  const loginScreen = document.getElementById('login-screen');
+  const appRoot = document.getElementById('app-root');
+  if(!user){
+    currentUid = null; currentName = '';
+    if(unsub){ unsub(); unsub = null; }
+    appRoot.classList.add('app-hidden');
+    loginScreen.style.display = 'flex';
+    document.getElementById('login-pass').value = '';
+    return;
+  }
+  currentUid = user.uid;
+  currentName = user.email || '';
+  try{
+    const doc = await db.collection('users').doc(user.uid).get();
+    if(doc.exists && doc.data().username) currentName = doc.data().username;
+  }catch(e){}
+  document.getElementById('who-pill').textContent = currentName;
+  loginScreen.style.display = 'none';
+  appRoot.classList.remove('app-hidden');
+  startListening();
+});
+
+function startListening(){
+  if(unsub) unsub();
+  unsub = db.collection(COLLECTION).orderBy('createdAt','desc').limit(200)
+    .onSnapshot(snap=>{
+      allRequests = snap.docs.map(d=>({ id:d.id, ...d.data() }));
+      renderList();
+    }, err=>{
+      document.getElementById('list').innerHTML = '<div class="empty">مش قادر أحمّل الطلبات: '+escapeHtml(err.message)+'</div>';
+    });
+}
+
+document.getElementById('filter-open').addEventListener('click', ()=>{ filterMode='open'; renderList(); });
+document.getElementById('filter-all').addEventListener('click', ()=>{ filterMode='all'; renderList(); });
+
+function renderList(){
+  const listEl = document.getElementById('list');
+  const rows = allRequests.filter(r=> filterMode === 'all' ? true : (r.status !== 'done'));
+  if(!rows.length){
+    listEl.innerHTML = '<div class="empty">'+(filterMode==='open' ? 'مفيش طلبات مفتوحة دلوقتي 🎉' : 'مفيش طلبات لسه')+'</div>';
+    return;
+  }
+  listEl.innerHTML = rows.map(r=>{
+    const done = r.status === 'done';
+    const mine = r.authorUid === currentUid;
+    return `<div class="req${done?' done':''}">
+      <div class="req-head">
+        <span class="who">${escapeHtml(r.author || '—')}</span>
+        <span class="when">${fmtWhen(r.createdAt)}</span>
+        <span class="chip ${done?'chip-done':'chip-open'}">${done?'تم':'مفتوح'}</span>
+      </div>
+      <div class="req-text">${escapeHtml(r.text || '')}</div>
+      <div class="row">
+        <button class="btn btn-ghost" style="padding:6px 12px;font-size:12px;" onclick="toggleStatus('${r.id}', ${done?false:true})">${done?'رجّعها مفتوحة':'تم'}</button>
+        ${mine ? `<button class="btn btn-ghost" style="padding:6px 12px;font-size:12px;color:var(--danger);" onclick="removeRequest('${r.id}')">حذف</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function addRequest(){
+  const box = document.getElementById('new-text');
+  const status = document.getElementById('add-status');
+  const text = box.value.trim();
+  if(!text){ status.textContent = 'اكتبي الطلب الأول'; return; }
+  status.textContent = 'جاري الإرسال…';
+  try{
+    await db.collection(COLLECTION).add({
+      text,
+      author: currentName,
+      authorUid: currentUid,
+      status: 'open',
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    box.value = '';
+    status.textContent = 'تم إرسال الطلب ✅';
+    setTimeout(()=>{ status.textContent = ''; }, 2500);
+  }catch(e){
+    status.textContent = 'مش قادر أحفظ: ' + e.message;
+  }
+}
+document.getElementById('add-btn').addEventListener('click', addRequest);
+
+async function toggleStatus(id, done){
+  try{
+    await db.collection(COLLECTION).doc(id).update({
+      status: done ? 'done' : 'open',
+      statusBy: currentName,
+      statusAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }catch(e){ alert('مش قادر أعدّل: ' + e.message); }
+}
+
+async function removeRequest(id){
+  if(!confirm('تحذف الطلب ده نهائي؟')) return;
+  try{ await db.collection(COLLECTION).doc(id).delete(); }
+  catch(e){ alert('مش قادر أحذف: ' + e.message); }
+}
+</script>
+</body>
+</html>
