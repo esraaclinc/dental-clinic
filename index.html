@@ -1530,7 +1530,8 @@ async function addPatient(){
 function patientTotals(p){
   const cost = (p.visits||[]).reduce((s,v)=>s+v.cost,0);
   const paid = (p.payments||[]).reduce((s,v)=>s+v.amount,0);
-  return { cost, paid, remaining: Math.max(0, cost-paid) };
+  const waived = Number(p.waivedAmount||0);
+  return { cost, paid, waived, remaining: Math.max(0, cost-paid-waived) };
 }
 
 function addVisit(id){
@@ -1582,6 +1583,47 @@ function attachVisitImage(patientId, visitId){
 }
 
 function canManagePayments(){ return currentIsAdmin && String(currentUsername||'').trim().toLowerCase()==='esraa'; }
+
+async function waiveRemaining(patientId){
+  if(!canManagePayments()){ alert('إلغاء الباقي متاح لدكتورة إسراء بس'); return; }
+  const p = patients.find(x=>x.id===patientId); if(!p) return;
+  const t = patientTotals(p);
+  if(t.remaining <= 0){ alert('مفيش باقي على المريض ده'); return; }
+  const amount = t.remaining;
+  if(!confirm('هيتم إلغاء الباقي على '+p.name+' وقدره '+fmt(amount)+' جنيه.\nالزيارات والدفعات والسجل مش هيتغيروا خالص — بس الباقي هيبقى صفر، وهيتسجل في سجل النشاط باسمك. متأكدة؟')) return;
+  const prev = p.waivedAmount, prevAt = p.waivedAt, prevBy = p.waivedBy;
+  p.waivedAmount = Number(p.waivedAmount||0) + amount;
+  p.waivedAt = nowStamp();
+  p.waivedBy = currentUsername || currentUser || '';
+  const ok = await saveList('patients-list', patients);
+  if(ok === false){
+    p.waivedAmount = prev; p.waivedAt = prevAt; p.waivedBy = prevBy;
+    alert('الإلغاء ماتحفظش، والباقي زي ما هو');
+    renderPatients(); return;
+  }
+  logAction('إلغاء الباقي', p.name+' — '+fmt(amount)+' جنيه');
+  renderPatients();
+  if(document.getElementById('patient-modal').classList.contains('open')) openPatientModal(patientId);
+}
+
+async function undoWaive(patientId){
+  if(!canManagePayments()){ alert('ده متاح لدكتورة إسراء بس'); return; }
+  const p = patients.find(x=>x.id===patientId); if(!p) return;
+  const amount = Number(p.waivedAmount||0);
+  if(!amount){ alert('مفيش إلغاء مسجل للمريض ده'); return; }
+  if(!confirm('هيتم التراجع عن إلغاء الباقي ('+fmt(amount)+' جنيه) وهيرجع الباقي زي ما كان. متأكدة؟')) return;
+  const prev = p.waivedAmount, prevAt = p.waivedAt, prevBy = p.waivedBy;
+  p.waivedAmount = 0; p.waivedAt = null; p.waivedBy = null;
+  const ok = await saveList('patients-list', patients);
+  if(ok === false){
+    p.waivedAmount = prev; p.waivedAt = prevAt; p.waivedBy = prevBy;
+    alert('التراجع ماتحفظش، والإلغاء زي ما هو');
+    renderPatients(); return;
+  }
+  logAction('تراجع عن إلغاء الباقي', p.name+' — '+fmt(amount)+' جنيه');
+  renderPatients();
+  if(document.getElementById('patient-modal').classList.contains('open')) openPatientModal(patientId);
+}
 
 async function editPayment(patientId, payId){
   if(!canManagePayments()){ alert('التعديل متاح لدكتورة إسراء بس'); return; }
@@ -1664,6 +1706,8 @@ function renderPatients(){
       <td class="muted">${lastDate}</td>
       <td><div class="row-actions">
         <button class="btn btn-ghost btn-sm" onclick="openPatientModal(${p.id})">عرض</button>
+        ${canManagePayments() && t.remaining>0 ? `<button class="btn btn-ghost btn-sm" onclick="waiveRemaining(${p.id})">إلغاء الباقي</button>` : ''}
+        ${canManagePayments() && t.waived>0 ? `<button class="btn btn-ghost btn-sm" onclick="undoWaive(${p.id})">تراجع عن الإلغاء</button>` : ''}
         ${canEdit('patients') ? `<button class="btn btn-danger btn-sm" onclick="deletePatient(${p.id})">حذف</button>` : ''}
       </div></td>
     </tr>`;
@@ -1738,7 +1782,7 @@ function openPatientModal(id){
   document.getElementById('pm-meta').textContent = [p.phone].filter(Boolean).join(' · ') || '—';
   document.getElementById('pm-cost').textContent = fmt(t.cost);
   document.getElementById('pm-paid').textContent = fmt(t.paid);
-  document.getElementById('pm-remaining').textContent = fmt(t.remaining);
+  document.getElementById('pm-remaining').textContent = fmt(t.remaining) + (t.waived>0 ? ' (تم إلغاء '+fmt(t.waived)+')' : '');
 
   const medBox = document.getElementById('pm-medical');
   if(p.allergy || p.chronic){
