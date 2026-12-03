@@ -906,7 +906,7 @@ async function storageSet(key, value){
 /* ==== SAVE ENGINE (patch) ==== */
 let loadState = 'idle';           // idle | loading | ok | failed
 const loadedSnapshots = {};       // key -> JSON string of the last confirmed server state
-const READ_TIMEOUT_MS = 15000;
+const READ_TIMEOUT_MS = 45000;
 
 function safeParseList(txt){
   try{ const v = JSON.parse(txt||'[]'); return Array.isArray(v)?v:[]; }catch(e){ return []; }
@@ -1287,11 +1287,18 @@ async function loadAll(){
   showLoadOverlay('loading');
   const listKeys = ['patients-list','appointments-list','inventory-items','inventory-log','expenses-list','other-income-list','ortho-patients-list','audit-log','closed-months'];
   const allKeys = listKeys.concat(['ortho-settings']);
-  let raw;
-  try{
-    raw = await Promise.all(allKeys.map(k=>readDocStrict(k)));
-  }catch(e){
-    console.error('loadAll failed', e);
+  let raw, lastErr = null;
+  for(let attempt = 1; attempt <= 3 && !raw; attempt++){
+    try{
+      raw = await Promise.all(allKeys.map(k=>readDocStrict(k)));
+    }catch(e){
+      lastErr = e;
+      console.error('loadAll attempt '+attempt+' failed', e);
+      if(attempt < 3) await new Promise(r=>setTimeout(r, 1500*attempt));
+    }
+  }
+  if(!raw){
+    console.error('loadAll failed', lastErr);
     loadState = 'failed';
     showLoadOverlay('failed');
     return;
