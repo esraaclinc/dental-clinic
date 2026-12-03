@@ -1585,12 +1585,12 @@ function attachVisitImage(patientId, visitId){
 function canManagePayments(){ return currentIsAdmin && String(currentUsername||'').trim().toLowerCase()==='esraa'; }
 
 async function waiveRemaining(patientId){
-  if(!canManagePayments()){ alert('إلغاء الباقي متاح لدكتورة إسراء بس'); return; }
+  if(!canManagePayments()){ alert('الإعفاء من الباقي متاح لدكتورة إسراء بس'); return; }
   const p = patients.find(x=>x.id===patientId); if(!p) return;
   const t = patientTotals(p);
   if(t.remaining <= 0){ alert('مفيش باقي على المريض ده'); return; }
   const amount = t.remaining;
-  if(!confirm('هيتم إلغاء الباقي على '+p.name+' وقدره '+fmt(amount)+' جنيه.\nالزيارات والدفعات والسجل مش هيتغيروا خالص — بس الباقي هيبقى صفر، وهيتسجل في سجل النشاط باسمك. متأكدة؟')) return;
+  if(!confirm('هيتم الإعفاء من الباقي على '+p.name+' وقدره '+fmt(amount)+' جنيه.\nالزيارات والدفعات والسجل مش هيتغيروا خالص — بس الباقي هيبقى صفر، والإعفاء هيتسجل في سجل المريض وفي سجل النشاط باسمك. متأكدة؟')) return;
   const prev = p.waivedAmount, prevAt = p.waivedAt, prevBy = p.waivedBy;
   p.waivedAmount = Number(p.waivedAmount||0) + amount;
   p.waivedAt = nowStamp();
@@ -1598,10 +1598,10 @@ async function waiveRemaining(patientId){
   const ok = await saveList('patients-list', patients);
   if(ok === false){
     p.waivedAmount = prev; p.waivedAt = prevAt; p.waivedBy = prevBy;
-    alert('الإلغاء ماتحفظش، والباقي زي ما هو');
+    alert('الإعفاء ماتحفظش، والباقي زي ما هو');
     renderPatients(); return;
   }
-  logAction('إلغاء الباقي', p.name+' — '+fmt(amount)+' جنيه');
+  logAction('إعفاء من الباقي', p.name+' — '+fmt(amount)+' جنيه');
   renderPatients();
   if(document.getElementById('patient-modal').classList.contains('open')) openPatientModal(patientId);
 }
@@ -1610,17 +1610,17 @@ async function undoWaive(patientId){
   if(!canManagePayments()){ alert('ده متاح لدكتورة إسراء بس'); return; }
   const p = patients.find(x=>x.id===patientId); if(!p) return;
   const amount = Number(p.waivedAmount||0);
-  if(!amount){ alert('مفيش إلغاء مسجل للمريض ده'); return; }
-  if(!confirm('هيتم التراجع عن إلغاء الباقي ('+fmt(amount)+' جنيه) وهيرجع الباقي زي ما كان. متأكدة؟')) return;
+  if(!amount){ alert('مفيش إعفاء مسجل للمريض ده'); return; }
+  if(!confirm('هيتم التراجع عن الإعفاء ('+fmt(amount)+' جنيه) وهيرجع الباقي زي ما كان. متأكدة؟')) return;
   const prev = p.waivedAmount, prevAt = p.waivedAt, prevBy = p.waivedBy;
   p.waivedAmount = 0; p.waivedAt = null; p.waivedBy = null;
   const ok = await saveList('patients-list', patients);
   if(ok === false){
     p.waivedAmount = prev; p.waivedAt = prevAt; p.waivedBy = prevBy;
-    alert('التراجع ماتحفظش، والإلغاء زي ما هو');
+    alert('التراجع ماتحفظش، والإعفاء زي ما هو');
     renderPatients(); return;
   }
-  logAction('تراجع عن إلغاء الباقي', p.name+' — '+fmt(amount)+' جنيه');
+  logAction('تراجع عن الإعفاء', p.name+' — '+fmt(amount)+' جنيه');
   renderPatients();
   if(document.getElementById('patient-modal').classList.contains('open')) openPatientModal(patientId);
 }
@@ -1706,8 +1706,8 @@ function renderPatients(){
       <td class="muted">${lastDate}</td>
       <td><div class="row-actions">
         <button class="btn btn-ghost btn-sm" onclick="openPatientModal(${p.id})">عرض</button>
-        ${canManagePayments() && t.remaining>0 ? `<button class="btn btn-ghost btn-sm" onclick="waiveRemaining(${p.id})">إلغاء الباقي</button>` : ''}
-        ${canManagePayments() && t.waived>0 ? `<button class="btn btn-ghost btn-sm" onclick="undoWaive(${p.id})">تراجع عن الإلغاء</button>` : ''}
+        ${canManagePayments() && t.remaining>0 ? `<button class="btn btn-ghost btn-sm" onclick="waiveRemaining(${p.id})">إعفاء من الباقي</button>` : ''}
+        ${canManagePayments() && t.waived>0 ? `<button class="btn btn-ghost btn-sm" onclick="undoWaive(${p.id})">تراجع عن الإعفاء</button>` : ''}
         ${canEdit('patients') ? `<button class="btn btn-danger btn-sm" onclick="deletePatient(${p.id})">حذف</button>` : ''}
       </div></td>
     </tr>`;
@@ -1782,7 +1782,7 @@ function openPatientModal(id){
   document.getElementById('pm-meta').textContent = [p.phone].filter(Boolean).join(' · ') || '—';
   document.getElementById('pm-cost').textContent = fmt(t.cost);
   document.getElementById('pm-paid').textContent = fmt(t.paid);
-  document.getElementById('pm-remaining').textContent = fmt(t.remaining) + (t.waived>0 ? ' (تم إلغاء '+fmt(t.waived)+')' : '');
+  document.getElementById('pm-remaining').textContent = fmt(t.remaining) + (t.waived>0 ? ' (تم الإعفاء من '+fmt(t.waived)+')' : '');
 
   const medBox = document.getElementById('pm-medical');
   if(p.allergy || p.chronic){
@@ -1820,13 +1820,16 @@ function openPatientModal(id){
 
   const hist = document.getElementById('pm-history');
   const payAdmin = canManagePayments();
-  hist.innerHTML = (p.payments&&p.payments.length)
+  const waiverRow = (Number(p.waivedAmount||0) > 0)
+    ? `<li style="background:var(--ok-soft);border-radius:10px;"><span>تم الإعفاء من ${fmt(p.waivedAmount)} جنيه${p.waivedAt?' بتاريخ '+escapeHtml(String(p.waivedAt)):''}</span><span class="h-amount">إعفاء</span></li>`
+    : '';
+  hist.innerHTML = waiverRow + ((p.payments&&p.payments.length)
     ? p.payments.map(pay=>{
         const pid = String(pay.id===undefined||pay.id===null?'':pay.id).replace(/[^A-Za-z0-9._-]/g,'');
         const acts = payAdmin ? `<span class="row-actions" style="margin-inline-start:8px;"><button class="btn btn-ghost btn-sm" onclick="editPayment(${p.id},'${pid}')">تعديل</button><button class="btn btn-danger btn-sm" onclick="deletePayment(${p.id},'${pid}')">حذف</button></span>` : '';
         return `<li><span>${pay.date}</span><span class="h-amount">${fmt(pay.amount)} جنيه</span>${acts}</li>`;
       }).join('')
-    : '<li class="history-empty" style="border:none;">لا توجد دفعات مسجلة بعد</li>';
+    : '<li class="history-empty" style="border:none;">لا توجد دفعات مسجلة بعد</li>');
 
   document.getElementById('pm-pay-btn').onclick = ()=> addPayment(p.id);
   document.getElementById('pm-print-btn').onclick = ()=> printReceipt(p.id);
