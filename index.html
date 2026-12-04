@@ -906,6 +906,7 @@ async function storageSet(key, value){
 /* ==== SAVE ENGINE (patch) ==== */
 let loadState = 'idle';           // idle | loading | ok | failed
 const loadedSnapshots = {};       // key -> JSON string of the last confirmed server state
+const deniedKeys = new Set();     // docs this account is not allowed to read (permission-denied)
 const READ_TIMEOUT_MS = 45000;
 
 function safeParseList(txt){
@@ -918,6 +919,22 @@ function readDocStrict(key, ms){
   const read = db.collection('clinic-data').doc(key).get()
     .then(snap=> snap.exists ? ((snap.data()||{}).value||'') : '');
   return Promise.race([read, timeout]);
+}
+
+/* A doc the account may not see is "not available", not "no connection". */
+function isPermissionDenied(e){
+  const code = String((e && e.code) || '');
+  const msg = String((e && e.message) || '');
+  return code === 'permission-denied' || code === 'firestore/permission-denied' ||
+         /permission-denied|Missing or insufficient permissions/i.test(code + ' ' + msg);
+}
+async function readDocForLoad(key){
+  try{
+    return { key, value: await readDocStrict(key), denied: false };
+  }catch(e){
+    if(isPermissionDenied(e)) return { key, value: '', denied: true };
+    throw e;
+  }
 }
 
 /*
@@ -1230,7 +1247,7 @@ function toggleForm(id){ document.getElementById(id).classList.toggle('open'); }
 function logAction(action, detail){
   auditLog.unshift({ id:Date.now()+Math.random(), user:currentUser||'—', action, detail, time:nowStamp() });
   if(auditLog.length>500) auditLog = auditLog.slice(0,500);
-  saveList('audit-log', auditLog);
+  if(!deniedKeys.has('audit-log')) saveList('audit-log', auditLog);
   renderAudit();
 }
 
@@ -1245,6 +1262,10 @@ function logAction(action, detail){
 async function saveList(key, data){
   if(loadState !== 'ok'){
     showSaveError('البيانات لسه ما اتحملتش — مفيش حاجة اتسجلت. استني التحميل وحاولي تاني.');
+    return false;
+  }
+  if(deniedKeys.has(key)){
+    console.warn('save skipped — this account cannot see '+key);
     return false;
   }
   const base = loadedSnapshots[key] ? safeParseList(loadedSnapshots[key]) : [];
@@ -1290,7 +1311,7 @@ async function loadAll(){
   let raw, lastErr = null;
   for(let attempt = 1; attempt <= 3 && !raw; attempt++){
     try{
-      raw = await Promise.all(allKeys.map(k=>readDocStrict(k)));
+      raw = await Promise.all(allKeys.map(k=>readDocForLoad(k)));
     }catch(e){
       lastErr = e;
       console.error('loadAll attempt '+attempt+' failed', e);
@@ -1304,7 +1325,10 @@ async function loadAll(){
     return;
   }
   const byKey = {};
-  allKeys.forEach((k,i)=>{ byKey[k] = raw[i]; });
+  deniedKeys.clear();
+  raw.forEach(r=>{ byKey[r.key] = r.value; if(r.denied) deniedKeys.add(r.key); });
+  if(deniedKeys.has('closed-months')) deniedKeys.add('active-month');   // same dashboard module
+  if(deniedKeys.size) console.warn('docs not available to this account: '+Array.from(deniedKeys).join(', '));
   patients      = safeParseList(byKey['patients-list']);
   patients.forEach(p=>{ if(!Array.isArray(p.payments)) p.payments=[]; p.payments.forEach((pay,i)=>{ if(pay.id===undefined||pay.id===null||pay.id===''){ pay.id = 'pay-'+p.id+'-'+i+'-'+(pay.date||''); } }); });
   appointments  = safeParseList(byKey['appointments-list']);
@@ -1420,6 +1444,7 @@ function computeMonthSummary(monthStr){
   return { month:monthStr, income, otherIncomeTotal, orthoIncomeTotal, purchasesTotal, expensesTotal, profit, visitsCount, patientsCount:patientsSet.size, closedAt: nowStamp() };
 }
 async function checkMonthlyClosing(){
+  if(deniedKeys.has('active-month') || deniedKeys.has('closed-months')) return;
   let activeMonth;
   try{ const r = await storageGet('active-month'); activeMonth = r?r.value:null; }catch(e){ activeMonth=null; }
   const nowMonth = todayStr().slice(0,7);
