@@ -555,6 +555,8 @@ function startListening(){
   const fallback = setTimeout(()=>{ if(!delivered) loadOnceViaRest(); }, LIST_FALLBACK_MS);
   unsub = db.collection(COLLECTION).orderBy('createdAt','desc').limit(200)
     .onSnapshot(snap=>{
+      const fromServer = !(snap.metadata && snap.metadata.fromCache);
+      if(snap.empty && !fromServer) return;   // an empty cache snapshot is not the answer; wait for the server or the fallback
       delivered = true;
       clearTimeout(fallback);
       allRequests = snap.docs.map(d=>({ id:d.id, ...d.data() }));
