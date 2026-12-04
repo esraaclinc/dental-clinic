@@ -496,14 +496,73 @@ auth.onAuthStateChanged(async (user)=>{
   startListening();
 });
 
+/* ===== load fallback =====
+   The live listener stays the primary source. If it has not delivered within
+   five seconds (a silent stall that happens in some browsers), the same query
+   is read once over the Firestore REST API with the signed-in user's own token,
+   so the board still shows its requests. Read-only: nothing here writes. */
+const REST_DOCS_BASE = 'https://firestore.googleapis.com/v1/projects/esraa-dental-clinic/databases/(default)/documents';
+let LIST_FALLBACK_MS = 5000;
+
+function fromRestValue(v){
+  if(!v || typeof v !== 'object') return null;
+  if('stringValue' in v) return v.stringValue;
+  if('booleanValue' in v) return v.booleanValue;
+  if('integerValue' in v) return Number(v.integerValue);
+  if('doubleValue' in v) return Number(v.doubleValue);
+  if('timestampValue' in v) return new Date(v.timestampValue);
+  if('nullValue' in v) return null;
+  if('arrayValue' in v) return ((v.arrayValue.values) || []).map(fromRestValue);
+  if('mapValue' in v) return fromRestFields(v.mapValue.fields || {});
+  return null;
+}
+function fromRestFields(fields){
+  const out = {};
+  Object.keys(fields || {}).forEach(k=>{ out[k] = fromRestValue(fields[k]); });
+  return out;
+}
+function showListError(msg){
+  document.getElementById('list').innerHTML = '<div class="empty">مش قادر أحمّل الطلبات: '+escapeHtml(msg)+'</div>';
+}
+async function loadOnceViaRest(){
+  const user = auth.currentUser;
+  if(!user) return false;
+  try{
+    const token = await user.getIdToken();
+    const res = await fetch(REST_DOCS_BASE+':runQuery', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer '+token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ structuredQuery: {
+        from: [{ collectionId: COLLECTION }],
+        orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+        limit: 200
+      } })
+    });
+    if(!res.ok) throw new Error('rest '+res.status);
+    const rows = await res.json();
+    allRequests = (rows || []).filter(r=> r && r.document).map(r=>({ id: r.document.name.split('/').pop(), ...fromRestFields(r.document.fields) }));
+    renderList();
+    return true;
+  }catch(e){
+    showListError((e && e.message) || '');
+    return false;
+  }
+}
+
 function startListening(){
   if(unsub) unsub();
+  let delivered = false;
+  const fallback = setTimeout(()=>{ if(!delivered) loadOnceViaRest(); }, LIST_FALLBACK_MS);
   unsub = db.collection(COLLECTION).orderBy('createdAt','desc').limit(200)
     .onSnapshot(snap=>{
+      delivered = true;
+      clearTimeout(fallback);
       allRequests = snap.docs.map(d=>({ id:d.id, ...d.data() }));
       renderList();
     }, err=>{
-      document.getElementById('list').innerHTML = '<div class="empty">مش قادر أحمّل الطلبات: '+escapeHtml(err.message)+'</div>';
+      clearTimeout(fallback);
+      if(allRequests.length) return;          // the fallback already filled the list
+      showListError(err.message);
     });
 }
 
