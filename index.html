@@ -913,12 +913,47 @@ function safeParseList(txt){
   try{ const v = JSON.parse(txt||'[]'); return Array.isArray(v)?v:[]; }catch(e){ return []; }
 }
 
-/* A read that fails loudly instead of quietly turning into "no data". */
+/*
+ * Read one document over the Firestore REST API with the signed-in user's own token.
+ * Same account, same rules, same data; only the transport differs.
+ * Used when the SDK stops answering (a known client-side hang in some browsers).
+ */
+const REST_DOCS_BASE = 'https://firestore.googleapis.com/v1/projects/esraa-dental-clinic/databases/(default)/documents';
+async function readDocViaRest(key){
+  const user = auth.currentUser;
+  if(!user) throw new Error('no-auth: '+key);
+  const token = await user.getIdToken();
+  const res = await fetch(REST_DOCS_BASE+'/clinic-data/'+encodeURIComponent(key), { headers: { Authorization: 'Bearer '+token } });
+  if(res.status === 404) return '';              // the document has never existed
+  if(res.status === 403){                         // the rules said no — that is "not available", never "no connection"
+    const e = new Error('permission-denied: '+key);
+    e.code = 'permission-denied';
+    throw e;
+  }
+  if(!res.ok) throw new Error('rest '+res.status+': '+key);
+  const body = await res.json();
+  const value = (body && body.fields && body.fields.value && body.fields.value.stringValue) || '';
+  if(value){ try{ JSON.parse(value); }catch(e){ throw new Error('rest unreadable: '+key); } }   // a corrupt read must never look like an empty list
+  return value;
+}
+
+/* A read that fails loudly instead of quietly turning into "no data".
+ * The SDK gets a short window; if it does not answer, the same read is repeated over REST.
+ * When the SDK answers, nothing changes: REST is never touched. */
+let READ_SDK_MS = 8000;
 function readDocStrict(key, ms){
-  const timeout = new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout: '+key)), ms||READ_TIMEOUT_MS));
+  const total = ms||READ_TIMEOUT_MS;
+  const timeout = new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout: '+key)), total));
+  timeout.catch(()=>{});
   const read = db.collection('clinic-data').doc(key).get()
     .then(snap=> snap.exists ? ((snap.data()||{}).value||'') : '');
-  return Promise.race([read, timeout]);
+  const sdkWindow = new Promise((_,rej)=>setTimeout(()=>rej(new Error('sdk-silent: '+key)), Math.min(total, READ_SDK_MS)));
+  sdkWindow.catch(()=>{});
+  return Promise.race([read, sdkWindow]).catch(e=>{
+    if(isPermissionDenied(e)) throw e;
+    console.warn('SDK read silent for '+key+' ('+((e&&e.message)||e)+') — reading the same document over REST');
+    return Promise.race([readDocViaRest(key), timeout]);
+  });
 }
 
 /* A doc the account may not see is "not available", not "no connection". */
