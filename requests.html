@@ -54,6 +54,12 @@
   .err{display:none;background:var(--danger-soft);color:var(--danger);border-radius:9px;padding:9px 11px;font-size:12.5px;margin-bottom:12px;}
   .app-hidden{display:none;}
   .spacer{height:8px;}
+  .voice-box{border:1.5px dashed var(--line);border-radius:12px;padding:11px 12px;margin-top:10px;background:#FDFBF5;}
+  .voice-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 10px;}
+  .voice-row audio{flex:1 1 210px;min-width:190px;height:34px;}
+  .rec-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--danger);margin-inline-end:6px;animation:recpulse 1s infinite;}
+  @keyframes recpulse{0%,100%{opacity:1}50%{opacity:.25}}
+  .dl-link{font-size:11.5px;color:var(--teal-deep);text-decoration:underline;cursor:pointer;}
 </style>
 </head>
 <body>
@@ -94,6 +100,18 @@
   <div class="panel">
     <h2>طلب جديد</h2>
     <textarea id="new-text" rows="3" placeholder="اكتبي الطلب هنا... (مثال: عايزة أضيف خانة ملاحظات في كارت المريض)"></textarea>
+    <div class="voice-box">
+      <div class="row">
+        <button class="btn btn-ghost" id="rec-btn" type="button">🎤 سجّلي الطلب بالصوت</button>
+        <button class="btn btn-ghost" id="rec-stop" type="button" style="display:none;color:var(--danger);">إيقاف</button>
+        <button class="btn btn-ghost" id="rec-clear" type="button" style="display:none;">مسح التسجيل</button>
+        <span class="muted" id="rec-timer"></span>
+      </div>
+      <div id="rec-preview" style="display:none;margin-top:9px;">
+        <audio id="rec-audio" controls preload="metadata" style="width:100%;"></audio>
+      </div>
+      <div class="muted" id="rec-hint" style="margin-top:7px;">أقصى مدة 60 ثانية. الصوت بيتحفظ مع الطلب.</div>
+    </div>
     <div class="spacer"></div>
     <div class="row">
       <button class="btn btn-main" id="add-btn">أضف الطلب</button>
@@ -146,6 +164,137 @@ function fmtWhen(ts){
   const d = ts.toDate ? ts.toDate() : new Date(ts);
   if(isNaN(d.getTime())) return '';
   return d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'});
+}
+
+/* ===== voice notes =====
+   Audio is stored inside the request document itself (base64), so the existing
+   Firestore rules and the free plan keep working unchanged. 60s of opus at
+   24 kbps is about 180 KB of audio / 240 KB of base64 - far below the 1 MB
+   document limit. */
+const VOICE_MAX_SEC = 60;
+const VOICE_BITRATE = 24000;
+const VOICE_MAX_BYTES = 500 * 1024;      // raw audio ceiling
+const VOICE_MAX_B64 = 700 * 1024;        // base64 ceiling (document headroom)
+const VOICE_MIMES = ['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'];
+
+function pickMimeType(Rec){
+  if(!Rec || typeof Rec.isTypeSupported !== 'function') return '';
+  for(const m of VOICE_MIMES){ try{ if(Rec.isTypeSupported(m)) return m; }catch(e){} }
+  return '';
+}
+function safeAudioMime(mime){
+  const m = String(mime||'').toLowerCase();
+  if(m.indexOf('audio/webm') === 0) return 'audio/webm';
+  if(m.indexOf('audio/mp4') === 0) return 'audio/mp4';
+  if(m.indexOf('audio/ogg') === 0) return 'audio/ogg';
+  if(m.indexOf('audio/mpeg') === 0) return 'audio/mpeg';
+  return 'audio/webm';
+}
+function voiceExt(mime){
+  const m = safeAudioMime(mime);
+  return m === 'audio/mp4' ? 'm4a' : (m === 'audio/ogg' ? 'ogg' : (m === 'audio/mpeg' ? 'mp3' : 'webm'));
+}
+/* Decides whether a finished recording may be attached, and what to store. */
+function voiceFieldsFor(rawBytes, b64Length, seconds, mime){
+  if(!rawBytes) return { ok:false, error:'التسجيل فاضي — جرّبي تاني.' };
+  if(rawBytes > VOICE_MAX_BYTES) return { ok:false, error:'التسجيل طويل أوي. خليه أقصر من 60 ثانية.' };
+  if(b64Length > VOICE_MAX_B64) return { ok:false, error:'التسجيل كبير أوي على الحفظ. جرّبي تسجيل أقصر.' };
+  const sec = Math.max(1, Math.min(VOICE_MAX_SEC, Math.round(seconds||0)));
+  const type = safeAudioMime(mime);
+  return { ok:true, fields:{ voiceMime:type, voiceSec:sec, voiceBytes:rawBytes } };
+}
+function voiceBlockHtml(r){
+  if(!r || !r.voiceB64) return '';
+  const mime = safeAudioMime(r.voiceMime);
+  const src = 'data:' + mime + ';base64,' + String(r.voiceB64).replace(/[^A-Za-z0-9+/=]/g, '');
+  const name = 'طلب-صوتي-' + String(r.id || '').replace(/[^A-Za-z0-9_-]/g, '') + '.' + voiceExt(mime);
+  const sec = r.voiceSec ? '<span class="muted">' + Math.round(r.voiceSec) + ' ث</span>' : '';
+  return '<div class="voice-row">' +
+    '<audio controls preload="none" src="' + src + '"></audio>' +
+    sec +
+    '<a class="dl-link" download="' + name + '" href="' + src + '">تنزيل الصوت</a>' +
+    '</div>';
+}
+
+/* ===== recorder ===== */
+let recStream=null, recorder=null, recChunks=[], recBlob=null, recSec=0, recStartedAt=0, recTick=null, recAutoStopped=false;
+
+function recEl(id){ return document.getElementById(id); }
+function recSetHint(msg){ const h=recEl('rec-hint'); if(h) h.textContent = msg; }
+function recShow(id, on){ const e=recEl(id); if(e) e.style.display = on ? '' : 'none'; }
+function recTimerText(sec){ return '● ' + sec + ' / ' + VOICE_MAX_SEC + ' ث'; }
+function stopTracks(){ try{ if(recStream) recStream.getTracks().forEach(t=>t.stop()); }catch(e){} recStream = null; }
+
+async function startRecording(){
+  if(recorder) return;
+  if(!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    recSetHint('المتصفح ده مش بيدعم التسجيل الصوتي.');
+    return;
+  }
+  let stream;
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true, channelCount:1 } });
+  }catch(e){
+    recSetHint('مش قادر أوصل للميكروفون — اسمحي للتسجيل من إعدادات المتصفح (أيقونة القفل جنب العنوان) وجرّبي تاني.');
+    return;
+  }
+  recStream = stream;
+  const mime = pickMimeType(window.MediaRecorder);
+  recorder = null;
+  try{ recorder = mime ? new MediaRecorder(stream, { mimeType:mime, audioBitsPerSecond:VOICE_BITRATE }) : new MediaRecorder(stream); }
+  catch(e){ try{ recorder = new MediaRecorder(stream); }catch(e2){ recorder = null; } }
+  if(!recorder){ stopTracks(); recSetHint('مش قادر أبدأ التسجيل على المتصفح ده.'); return; }
+
+  recChunks = []; recBlob = null; recAutoStopped = false;
+  recorder.ondataavailable = (ev)=>{ if(ev.data && ev.data.size) recChunks.push(ev.data); };
+  recorder.onstop = ()=>{
+    const type = (recorder && recorder.mimeType) || mime || 'audio/webm';
+    const blob = new Blob(recChunks, { type });
+    const secs = Math.round((Date.now() - recStartedAt) / 1000);
+    stopTracks(); clearInterval(recTick); recTick = null; recorder = null; recChunks = [];
+    recSec = Math.max(1, Math.min(VOICE_MAX_SEC, secs || 1));
+    recShow('rec-stop', false); recShow('rec-btn', true); recShow('rec-clear', true);
+    const t = recEl('rec-timer'); if(t) t.textContent = '';
+    if(!blob.size){ recBlob = null; recShow('rec-clear', false); recSetHint('التسجيل فاضي — جرّبي تاني.'); return; }
+    recBlob = blob;
+    const au = recEl('rec-audio');
+    if(au){ au.src = URL.createObjectURL(blob); }
+    recShow('rec-preview', true);
+    recSetHint((recAutoStopped ? 'وصلنا للحد الأقصى 60 ثانية ووقفناه. ' : '') + 'التسجيل جاهز — اسمعيه وبعدين اضغطي «أضف الطلب».');
+  };
+
+  recStartedAt = Date.now();
+  recorder.start(1000);
+  recShow('rec-btn', false); recShow('rec-clear', false); recShow('rec-stop', true); recShow('rec-preview', false);
+  const t0 = recEl('rec-timer'); if(t0) t0.textContent = recTimerText(0);
+  recSetHint('جاري التسجيل… اتكلمي عادي.');
+  recTick = setInterval(()=>{
+    const sec = Math.floor((Date.now() - recStartedAt) / 1000);
+    const t = recEl('rec-timer'); if(t) t.textContent = recTimerText(Math.min(sec, VOICE_MAX_SEC));
+    if(sec >= VOICE_MAX_SEC && recorder && recorder.state === 'recording'){ recAutoStopped = true; stopRecording(); }
+  }, 250);
+}
+
+function stopRecording(){
+  if(recorder && recorder.state !== 'inactive'){ try{ recorder.stop(); }catch(e){ stopTracks(); } }
+  else { stopTracks(); clearInterval(recTick); recTick = null; }
+}
+
+function clearRecording(){
+  recBlob = null; recSec = 0;
+  const au = recEl('rec-audio');
+  if(au){ try{ au.pause(); }catch(e){} au.removeAttribute('src'); }
+  recShow('rec-preview', false); recShow('rec-clear', false);
+  recSetHint('أقصى مدة 60 ثانية. الصوت بيتحفظ مع الطلب.');
+}
+
+function blobToBase64(blob){
+  return new Promise((resolve, reject)=>{
+    const fr = new FileReader();
+    fr.onload = ()=>{ const str = String(fr.result || ''); const i = str.indexOf(','); resolve(i >= 0 ? str.slice(i+1) : ''); };
+    fr.onerror = ()=> reject(fr.error || new Error('read failed'));
+    fr.readAsDataURL(blob);
+  });
 }
 
 document.getElementById('login-btn').addEventListener('click', async ()=>{
@@ -217,7 +366,8 @@ function renderList(){
         <span class="when">${fmtWhen(r.createdAt)}</span>
         <span class="chip ${done?'chip-done':'chip-open'}">${done?'تم':'مفتوح'}</span>
       </div>
-      <div class="req-text">${escapeHtml(r.text || '')}</div>
+      ${r.text ? `<div class="req-text">${escapeHtml(r.text)}</div>` : ''}
+      ${voiceBlockHtml(r)}
       <div class="row">
         <button class="btn btn-ghost" style="padding:6px 12px;font-size:12px;" onclick="toggleStatus('${r.id}', ${done?false:true})">${done?'رجّعها مفتوحة':'تم'}</button>
         ${mine ? `<button class="btn btn-ghost" style="padding:6px 12px;font-size:12px;color:var(--danger);" onclick="removeRequest('${r.id}')">حذف</button>` : ''}
@@ -230,24 +380,57 @@ async function addRequest(){
   const box = document.getElementById('new-text');
   const status = document.getElementById('add-status');
   const text = box.value.trim();
-  if(!text){ status.textContent = 'اكتبي الطلب الأول'; return; }
+  const hasVoice = !!(recBlob && recBlob.size);
+  if(!text && !hasVoice){ status.textContent = 'اكتبي الطلب أو سجّليه بالصوت'; return; }
+  if(recorder){ status.textContent = 'لسه بتسجّل — اضغطي إيقاف الأول'; return; }
   status.textContent = 'جاري الإرسال…';
+  const btn = document.getElementById('add-btn');
+  if(btn) btn.disabled = true;
   try{
-    await db.collection(COLLECTION).add({
+    const payload = {
       text,
       author: currentName,
       authorUid: currentUid,
       status: 'open',
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    };
+    if(hasVoice){
+      status.textContent = 'جاري تجهيز الصوت…';
+      const b64 = await blobToBase64(recBlob);
+      const check = voiceFieldsFor(recBlob.size, b64.length, recSec, recBlob.type);
+      if(!check.ok){ status.textContent = check.error; return; }
+      payload.voiceB64 = b64;
+      payload.voiceMime = check.fields.voiceMime;
+      payload.voiceSec = check.fields.voiceSec;
+      payload.voiceBytes = check.fields.voiceBytes;
+      status.textContent = 'جاري الإرسال…';
+    }
+    await db.collection(COLLECTION).add(payload);
     box.value = '';
+    clearRecording();
     status.textContent = 'تم إرسال الطلب ✅';
     setTimeout(()=>{ status.textContent = ''; }, 2500);
   }catch(e){
     status.textContent = 'مش قادر أحفظ: ' + e.message;
+  }finally{
+    if(btn) btn.disabled = false;
   }
 }
 document.getElementById('add-btn').addEventListener('click', addRequest);
+
+/* recorder buttons - hidden when the browser cannot record */
+(function wireRecorder(){
+  const btn = document.getElementById('rec-btn');
+  if(!btn) return;
+  if(!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    btn.style.display = 'none';
+    recSetHint('التسجيل الصوتي مش متاح على المتصفح ده — اكتبي الطلب في الخانة فوق.');
+    return;
+  }
+  btn.addEventListener('click', startRecording);
+  document.getElementById('rec-stop').addEventListener('click', stopRecording);
+  document.getElementById('rec-clear').addEventListener('click', clearRecording);
+})();
 
 async function toggleStatus(id, done){
   try{
