@@ -60,6 +60,14 @@
   .rec-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--danger);margin-inline-end:6px;animation:recpulse 1s infinite;}
   @keyframes recpulse{0%,100%{opacity:1}50%{opacity:.25}}
   .dl-link{font-size:11.5px;color:var(--teal-deep);text-decoration:underline;cursor:pointer;}
+  .photo-row{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 10px;}
+  .photo-thumb{width:86px;height:86px;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#fff;cursor:zoom-in;}
+  .photo-wrap{position:relative;}
+  .photo-del{position:absolute;top:-7px;inset-inline-end:-7px;background:var(--danger);color:#fff;border:none;border-radius:50%;width:21px;height:21px;font-size:13px;line-height:1;cursor:pointer;}
+  .lightbox{position:fixed;inset:0;background:rgba(20,18,14,.93);display:none;align-items:center;justify-content:center;padding:16px;z-index:60;}
+  .lightbox img{max-width:100%;max-height:80vh;border-radius:10px;background:#fff;}
+  .lb-bar{position:absolute;top:14px;inset-inline-end:14px;display:flex;gap:8px;}
+  .lb-btn{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:9px;padding:8px 12px;font-family:'Cairo',sans-serif;font-size:12.5px;cursor:pointer;text-decoration:none;}
 </style>
 </head>
 <body>
@@ -112,6 +120,16 @@
       </div>
       <div class="muted" id="rec-hint" style="margin-top:7px;">أقصى مدة 60 ثانية. الصوت بيتحفظ مع الطلب.</div>
     </div>
+    <div class="voice-box">
+      <div class="row">
+        <button class="btn btn-ghost" id="cam-btn" type="button">📷 صورة بالكاميرا</button>
+        <button class="btn btn-ghost" id="gal-btn" type="button">🖼️ من الاستوديو</button>
+        <span class="muted" id="photo-hint">ممكن تضيفي صورة أو اتنين — بتتصغّر تلقائيًا.</span>
+      </div>
+      <input type="file" id="cam-input" accept="image/*" capture="environment" style="display:none;">
+      <input type="file" id="gal-input" accept="image/*" style="display:none;">
+      <div class="photo-row" id="photo-row"></div>
+    </div>
     <div class="spacer"></div>
     <div class="row">
       <button class="btn btn-main" id="add-btn">أضف الطلب</button>
@@ -129,6 +147,14 @@
     </div>
     <div id="list"><div class="empty">جاري التحميل…</div></div>
   </div>
+</div>
+
+<div class="lightbox" id="lightbox" onclick="closePhoto(event)">
+  <div class="lb-bar">
+    <a class="lb-btn" id="lb-dl" download="صورة-الطلب.jpg" href="#">تنزيل الصورة</a>
+    <button class="lb-btn" id="lb-close" type="button" onclick="closePhoto()">إغلاق</button>
+  </div>
+  <img id="lb-img" alt="">
 </div>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
@@ -214,6 +240,140 @@ function voiceBlockHtml(r){
     sec +
     '<a class="dl-link" download="' + name + '" href="' + src + '">تنزيل الصوت</a>' +
     '</div>';
+}
+
+/* ===== photos =====
+   Photos are shrunk in the browser (max 1280px, JPEG) and stored in the same
+   request document, next to the text and the voice note. Two photos of about
+   150 KB each still leave the document far below the 1 MB limit. */
+const PHOTO_MAX_DIM = 1280;
+const PHOTO_TARGET_BYTES = 150 * 1024;
+const PHOTO_MAX_COUNT = 2;
+const PHOTO_MAX_B64 = 200 * 1024;
+const DOC_BUDGET_B64 = 700 * 1024;
+let pickedPhotos = [];
+
+function fitDims(w, h, maxDim){
+  w = Math.round(Number(w) || 0); h = Math.round(Number(h) || 0);
+  if(!w || !h) return { w:0, h:0 };
+  const longest = Math.max(w, h);
+  if(longest <= maxDim) return { w, h };
+  const k = maxDim / longest;
+  return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
+}
+/* Empty string means the photos may be attached; otherwise it is the message to show. */
+function photoBudgetError(photos, voiceB64Len){
+  const list = Array.isArray(photos) ? photos : [];
+  if(list.length > PHOTO_MAX_COUNT) return 'أقصى عدد صور 2.';
+  let total = Number(voiceB64Len) || 0;
+  for(const p of list){
+    if(!p || !p.b64) return 'في صورة مش مظبوطة — امسحيها وجرّبي تاني.';
+    if(String(p.b64).length > PHOTO_MAX_B64) return 'الصورة كبيرة أوي — جرّبي صورة تانية.';
+    total += String(p.b64).length;
+  }
+  if(total > DOC_BUDGET_B64) return 'الطلب بقى كبير أوي (صوت + صور). خليه صورة واحدة أو تسجيل أقصر.';
+  return '';
+}
+function fileToDataUrl(file){
+  return new Promise((resolve, reject)=>{
+    const fr = new FileReader();
+    fr.onload = ()=> resolve(String(fr.result || ''));
+    fr.onerror = ()=> reject(new Error('مش قادر أقرا الملف.'));
+    fr.readAsDataURL(file);
+  });
+}
+function loadImageEl(src){
+  return new Promise((resolve, reject)=>{
+    const img = new Image();
+    img.onload = ()=> resolve(img);
+    img.onerror = ()=> reject(new Error('مش قادر أفتح الصورة دي. جرّبي صورة تانية.'));
+    img.src = src;
+  });
+}
+function drawJpeg(img, w, h, quality){
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+  const url = c.toDataURL('image/jpeg', quality);
+  const b64 = url.slice(url.indexOf(',') + 1);
+  return { b64, bytes: Math.floor(b64.length * 0.75) };
+}
+async function compressPhoto(file){
+  if(!file || !/^image\//.test(String(file.type || ''))) throw new Error('الملف مش صورة.');
+  const dataUrl = await fileToDataUrl(file);
+  const img = await loadImageEl(dataUrl);
+  const dims = fitDims(img.naturalWidth || img.width, img.naturalHeight || img.height, PHOTO_MAX_DIM);
+  if(!dims.w || !dims.h) throw new Error('مش قادر أقرا الصورة دي.');
+  let w = dims.w, h = dims.h, quality = 0.72, out = null;
+  for(let i = 0; i < 5; i++){
+    out = drawJpeg(img, w, h, quality);
+    if(out.bytes <= PHOTO_TARGET_BYTES) break;
+    if(i >= 2){ w = Math.max(1, Math.round(w * 0.8)); h = Math.max(1, Math.round(h * 0.8)); }
+    quality = Math.max(0.4, quality - 0.12);
+  }
+  return { b64: out.b64, mime: 'image/jpeg', w, h, bytes: out.bytes };
+}
+async function addPhotosFromInput(input){
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if(!files.length) return;
+  const hint = document.getElementById('photo-hint');
+  for(const f of files){
+    if(pickedPhotos.length >= PHOTO_MAX_COUNT){ if(hint) hint.textContent = 'أقصى عدد صور 2.'; break; }
+    if(hint) hint.textContent = 'جاري تجهيز الصورة…';
+    try{
+      const p = await compressPhoto(f);
+      pickedPhotos.push(p);
+    }catch(e){
+      if(hint) hint.textContent = (e && e.message) ? e.message : 'مش قادر أضيف الصورة.';
+    }
+  }
+  renderPickedPhotos();
+}
+function renderPickedPhotos(){
+  const row = document.getElementById('photo-row');
+  const hint = document.getElementById('photo-hint');
+  if(row){
+    row.innerHTML = pickedPhotos.map((p, i)=>
+      '<div class="photo-wrap"><img class="photo-thumb" src="data:image/jpeg;base64,' + p.b64 + '" alt="">' +
+      '<button class="photo-del" type="button" onclick="removePickedPhoto(' + i + ')">×</button></div>'
+    ).join('');
+  }
+  if(hint) hint.textContent = pickedPhotos.length ? '' : 'ممكن تضيفي صورة أو اتنين — بتتصغّر تلقائيًا.';
+}
+function removePickedPhoto(i){ pickedPhotos.splice(i, 1); renderPickedPhotos(); }
+function clearPhotos(){ pickedPhotos = []; renderPickedPhotos(); }
+function photoRowHtml(r){
+  const list = (r && Array.isArray(r.photos)) ? r.photos : [];
+  if(!list.length) return '';
+  const rid = String(r.id || '').replace(/[^A-Za-z0-9_-]/g, '');
+  const thumbs = list.map((p, i)=>{
+    const b64 = String((p && p.b64) || '').replace(/[^A-Za-z0-9+/=]/g, '');
+    if(!b64) return '';
+    return '<img class="photo-thumb" src="data:image/jpeg;base64,' + b64 + '" alt="" onclick="openPhoto(\'' + rid + '\',' + i + ')">';
+  }).join('');
+  return thumbs ? '<div class="photo-row">' + thumbs + '</div>' : '';
+}
+function openPhoto(id, i){
+  const r = allRequests.find(x=>x.id === id);
+  const list = (r && Array.isArray(r.photos)) ? r.photos : [];
+  const p = list[i];
+  if(!p || !p.b64) return;
+  const src = 'data:image/jpeg;base64,' + String(p.b64).replace(/[^A-Za-z0-9+/=]/g, '');
+  const lb = document.getElementById('lightbox');
+  const img = document.getElementById('lb-img');
+  const dl = document.getElementById('lb-dl');
+  if(img) img.src = src;
+  if(dl){ dl.href = src; dl.setAttribute('download', 'صورة-طلب-' + String(id).replace(/[^A-Za-z0-9_-]/g, '') + '-' + (i + 1) + '.jpg'); }
+  if(lb) lb.style.display = 'flex';
+}
+function closePhoto(ev){
+  if(ev && ev.target && ev.target.id === 'lb-img') return;
+  const lb = document.getElementById('lightbox');
+  if(lb) lb.style.display = 'none';
+  const img = document.getElementById('lb-img');
+  if(img) img.removeAttribute('src');
 }
 
 /* ===== recorder ===== */
@@ -368,6 +528,7 @@ function renderList(){
       </div>
       ${r.text ? `<div class="req-text">${escapeHtml(r.text)}</div>` : ''}
       ${voiceBlockHtml(r)}
+      ${photoRowHtml(r)}
       <div class="row">
         <button class="btn btn-ghost" style="padding:6px 12px;font-size:12px;" onclick="toggleStatus('${r.id}', ${done?false:true})">${done?'رجّعها مفتوحة':'تم'}</button>
         ${mine ? `<button class="btn btn-ghost" style="padding:6px 12px;font-size:12px;color:var(--danger);" onclick="removeRequest('${r.id}')">حذف</button>` : ''}
@@ -381,7 +542,8 @@ async function addRequest(){
   const status = document.getElementById('add-status');
   const text = box.value.trim();
   const hasVoice = !!(recBlob && recBlob.size);
-  if(!text && !hasVoice){ status.textContent = 'اكتبي الطلب أو سجّليه بالصوت'; return; }
+  const hasPhotos = pickedPhotos.length > 0;
+  if(!text && !hasVoice && !hasPhotos){ status.textContent = 'اكتبي الطلب، سجّليه بالصوت، أو ضيفي صورة'; return; }
   if(recorder){ status.textContent = 'لسه بتسجّل — اضغطي إيقاف الأول'; return; }
   status.textContent = 'جاري الإرسال…';
   const btn = document.getElementById('add-btn');
@@ -405,9 +567,15 @@ async function addRequest(){
       payload.voiceBytes = check.fields.voiceBytes;
       status.textContent = 'جاري الإرسال…';
     }
+    if(hasPhotos){
+      const budgetErr = photoBudgetError(pickedPhotos, (payload.voiceB64 || '').length);
+      if(budgetErr){ status.textContent = budgetErr; return; }
+      payload.photos = pickedPhotos.map(p=>({ b64:p.b64, mime:'image/jpeg', w:p.w, h:p.h, bytes:p.bytes }));
+    }
     await db.collection(COLLECTION).add(payload);
     box.value = '';
     clearRecording();
+    clearPhotos();
     status.textContent = 'تم إرسال الطلب ✅';
     setTimeout(()=>{ status.textContent = ''; }, 2500);
   }catch(e){
@@ -430,6 +598,17 @@ document.getElementById('add-btn').addEventListener('click', addRequest);
   btn.addEventListener('click', startRecording);
   document.getElementById('rec-stop').addEventListener('click', stopRecording);
   document.getElementById('rec-clear').addEventListener('click', clearRecording);
+})();
+
+/* camera / gallery buttons */
+(function wirePhotos(){
+  const camBtn = document.getElementById('cam-btn'), galBtn = document.getElementById('gal-btn');
+  const camIn = document.getElementById('cam-input'), galIn = document.getElementById('gal-input');
+  if(camBtn && camIn) camBtn.addEventListener('click', ()=>camIn.click());
+  if(galBtn && galIn) galBtn.addEventListener('click', ()=>galIn.click());
+  if(camIn) camIn.addEventListener('change', ()=>addPhotosFromInput(camIn));
+  if(galIn) galIn.addEventListener('change', ()=>addPhotosFromInput(galIn));
+  renderPickedPhotos();
 })();
 
 async function toggleStatus(id, done){
