@@ -1050,6 +1050,7 @@ async function loadUserDoc(user){
 }
 /* No permissions answer means no permissions — the app stays closed and offers a retry. */
 function showPermFailure(){
+  currentIsAdmin = false; currentPermissions = {}; currentRole = null;
   document.getElementById('app-root').classList.add('app-hidden');
   document.getElementById('login-screen').style.display = 'none';
   showLoadOverlay('failed', 'مش قادرين نتأكد من صلاحيات حسابك دلوقتي — الصفحة مقفولة لحد ما نتأكد، ومفيش حاجة اتغيرت. اضغطي «حاولي تاني».');
