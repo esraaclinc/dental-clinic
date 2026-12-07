@@ -95,6 +95,20 @@
   .badge-ok{background:var(--ok-soft);color:var(--ok);}
   .badge-status{background:var(--teal-soft);color:#7a5f1c;}
   .empty-state{text-align:center;padding:34px 10px;color:var(--ink-soft);font-size:13px;}
+  /* ---- Calendar page (الكلندر) ---- */
+  .cal-month-title{font-family:'Cairo',sans-serif;font-weight:800;font-size:16px;margin:2px 0 10px;color:var(--teal-deep);}
+  .cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:14px;}
+  .cal-dow{text-align:center;font-size:11px;font-weight:700;color:var(--ink-soft);padding:2px 0;}
+  .cal-cell{position:relative;border:1px solid var(--line);background:var(--surface);border-radius:10px;min-height:46px;padding:6px 4px;font-family:'Cairo',sans-serif;font-size:13px;font-weight:700;color:var(--ink);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;transition:.15s;}
+  .cal-cell:hover{border-color:var(--gold);}
+  .cal-cell.cal-blank{background:transparent;border:none;cursor:default;}
+  .cal-cell.cal-today{border-color:var(--gold);background:var(--teal-soft);}
+  .cal-cell.cal-selected{background:var(--teal-deep);color:#fff;border-color:var(--teal-deep);}
+  .cal-cell.cal-selected .cal-cnt{background:#fff;color:var(--teal-deep);}
+  .cal-num{line-height:1.2;}
+  .cal-cnt{background:var(--gold);color:#fff;font-size:10.5px;font-weight:700;border-radius:999px;min-width:18px;padding:1px 5px;line-height:1.4;}
+  .cal-day-head{margin:4px 0 8px;font-family:'Cairo',sans-serif;font-size:14px;}
+  .cal-book-row{margin-top:12px;text-align:center;}
   .row-actions{display:flex;gap:5px;flex-wrap:wrap;}
   .amount{font-family:'Cairo',sans-serif;font-weight:700;}
   .muted{color:var(--ink-soft);font-size:11.5px;}
@@ -263,6 +277,10 @@
   <button class="tab-btn" data-tab="appointments">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
     المواعيد
+  </button>
+  <button class="tab-btn" data-tab="calendar">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M9 4v17M15 4v17"/></svg>
+    الكلندر
   </button>
   <button class="tab-btn" data-tab="ortho">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8c0-2 1.5-3 3.5-3S11 6 11 8s-1.5 3-3.5 3M13 16c0 2 1.5 3 3.5 3s3.5-1 3.5-3-1.5-3-3.5-3"/><path d="M7.5 11v3a3 3 0 0 0 3 3h1"/></svg>
@@ -434,6 +452,27 @@
           <tbody id="appt-body"></tbody>
         </table>
         <div class="empty-state" id="appt-empty" style="display:none;">لا توجد مواعيد مسجلة بعد</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= CALENDAR (الكلندر) ================= -->
+  <section id="tab-calendar" style="display:none;">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>الكلندر</h2>
+        <div class="filter-row">
+          <button class="btn btn-ghost btn-sm" onclick="calShiftMonth(-1)">الشهر السابق</button>
+          <button class="btn btn-ghost btn-sm" onclick="calToday()">النهاردة</button>
+          <button class="btn btn-ghost btn-sm" onclick="calShiftMonth(1)">الشهر التالي</button>
+        </div>
+      </div>
+      <div class="cal-month-title" id="cal-month-title"></div>
+      <div class="cal-grid" id="cal-grid"></div>
+      <div class="cal-day-head" id="cal-day-head"></div>
+      <div id="cal-day-list"></div>
+      <div class="cal-book-row">
+        <button class="btn btn-primary" id="cal-book-btn" onclick="calBookSelected()">+ احجز ميعاد في اليوم ده</button>
       </div>
     </div>
   </section>
@@ -1202,6 +1241,10 @@ function applyRolePermissions(){
     btn.style.display = visible ? '' : 'none';
     document.getElementById('tab-'+mod).style.display = 'none';
   });
+  const calTabBtn = document.querySelector('.tab-btn[data-tab="calendar"]');
+  if(calTabBtn) calTabBtn.style.display = canView('appointments') ? '' : 'none';
+  const calBookBtn = document.getElementById('cal-book-btn');
+  if(calBookBtn) calBookBtn.style.display = canEdit('appointments') ? '' : 'none';
   document.getElementById('patients-stats-row').style.display = currentIsAdmin ? '' : 'none';
 
   document.getElementById('add-patient-btn').style.display = canEdit('patients') ? '' : 'none';
@@ -1266,7 +1309,7 @@ document.querySelectorAll('.tab-btn').forEach(btn=>{
     if(btn.style.display==='none') return;
     document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
     btn.classList.add('active');
-    ['dashboard','patients','appointments','ortho','ortho-report','inventory','expenses','income','audit','users'].forEach(t=>{
+    ['dashboard','patients','appointments','calendar','ortho','ortho-report','inventory','expenses','income','audit','users'].forEach(t=>{
       document.getElementById('tab-'+t).style.display = (t===btn.dataset.tab)?'block':'none';
     });
     if(btn.dataset.tab==='dashboard') renderDashboard();
@@ -1274,6 +1317,7 @@ document.querySelectorAll('.tab-btn').forEach(btn=>{
     if(btn.dataset.tab==='income') renderIncome();
     if(btn.dataset.tab==='ortho') renderOrtho();
     if(btn.dataset.tab==='ortho-report') renderOrthoReport();
+    if(btn.dataset.tab==='calendar') renderCalendar();
   });
 });
 function toggleForm(id){ document.getElementById(id).classList.toggle('open'); }
@@ -1379,7 +1423,7 @@ async function loadAll(){
   loadState = 'ok';
   showLoadOverlay('hide');
   await checkMonthlyClosing();
-  renderPatients(); renderAppointments(); renderItems(); renderInvLog(); renderExpenses(); renderIncome(); renderOrtho(); renderOrthoReport(); renderAudit(); renderClosedMonths();
+  renderPatients(); renderAppointments(); renderItems(); renderInvLog(); renderExpenses(); renderIncome(); renderOrtho(); renderOrthoReport(); renderAudit(); renderClosedMonths(); renderCalendar();
   setRepPeriod('month');
 }
 
@@ -1982,7 +2026,7 @@ function goAddNewPatientFromAppt(){
   document.getElementById('a-name-suggest').classList.remove('open');
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.querySelector('.tab-btn[data-tab="patients"]').classList.add('active');
-  ['dashboard','patients','appointments','ortho','ortho-report','inventory','expenses','income','audit','users'].forEach(t=>{
+  ['dashboard','patients','appointments','calendar','ortho','ortho-report','inventory','expenses','income','audit','users'].forEach(t=>{
     document.getElementById('tab-'+t).style.display = (t==='patients') ? 'block' : 'none';
   });
   document.getElementById('p-name').value = typedName;
@@ -1995,7 +2039,7 @@ function bookAppointmentForPatient(patientId){
   closePatientModal();
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.querySelector('.tab-btn[data-tab="appointments"]').classList.add('active');
-  ['dashboard','patients','appointments','ortho','ortho-report','inventory','expenses','income','audit','users'].forEach(t=>{
+  ['dashboard','patients','appointments','calendar','ortho','ortho-report','inventory','expenses','income','audit','users'].forEach(t=>{
     document.getElementById('tab-'+t).style.display = (t==='appointments') ? 'block' : 'none';
   });
   document.getElementById('a-name').value = p.name;
@@ -2128,6 +2172,98 @@ function renderAppointments(){
 }
 document.getElementById('filter-appt').addEventListener('input', renderAppointments);
 document.getElementById('filter-appt-status').addEventListener('change', renderAppointments);
+
+/* ============ CALENDAR (الكلندر) ============ */
+const CAL_DOW = ['السبت','الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة'];
+const CAL_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+let calCursor = null;
+let calSelected = '';
+function calMonthCursor(){
+  if(!calCursor){ const d = new Date(); calCursor = { y:d.getFullYear(), m:d.getMonth() }; }
+  return calCursor;
+}
+function calDateStr(y,m,d){ return y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
+function calDayAppts(ds){
+  return appointments.filter(a=>a.date===ds).sort((a,b)=>String(a.time||'').localeCompare(String(b.time||'')));
+}
+function calBookedCount(ds){
+  return appointments.filter(a=>a.date===ds && a.status!=='ملغي').length;
+}
+function renderCalendar(){
+  const grid = document.getElementById('cal-grid');
+  if(!grid) return;
+  const cur = calMonthCursor();
+  if(!calSelected) calSelected = todayStr();
+  document.getElementById('cal-month-title').textContent = CAL_MONTHS[cur.m]+' '+cur.y;
+  const first = new Date(cur.y, cur.m, 1);
+  const startDow = (first.getDay()+1)%7;            // the week starts on Saturday
+  const daysInMonth = new Date(cur.y, cur.m+1, 0).getDate();
+  const today = todayStr();
+  let html = CAL_DOW.map(d=>'<div class="cal-dow">'+d+'</div>').join('');
+  for(let i=0;i<startDow;i++) html += '<div class="cal-cell cal-blank"></div>';
+  for(let d=1; d<=daysInMonth; d++){
+    const ds = calDateStr(cur.y, cur.m, d);
+    const n = calBookedCount(ds);
+    let cls = 'cal-cell';
+    if(ds===today) cls += ' cal-today';
+    if(ds===calSelected) cls += ' cal-selected';
+    html += '<button type="button" class="'+cls+'" onclick="calSelect(\''+ds+'\')">'+
+              '<span class="cal-num">'+d+'</span>'+
+              (n ? '<span class="cal-cnt">'+n+'</span>' : '')+
+            '</button>';
+  }
+  const tail = (7 - ((startDow+daysInMonth)%7))%7;
+  for(let i=0;i<tail;i++) html += '<div class="cal-cell cal-blank"></div>';
+  grid.innerHTML = html;
+  renderCalDay();
+}
+function renderCalDay(){
+  const head = document.getElementById('cal-day-head');
+  const box = document.getElementById('cal-day-list');
+  if(!head || !box) return;
+  if(!calSelected){ head.textContent = 'اختاري يوم من الشهر'; box.innerHTML = ''; return; }
+  const parts = calSelected.split('-').map(Number);
+  const y = parts[0], m = parts[1], d = parts[2];
+  const dt = new Date(y, m-1, d);
+  const dayName = CAL_DOW[(dt.getDay()+1)%7];
+  head.innerHTML = '<b>'+dayName+' '+d+' '+CAL_MONTHS[m-1]+' '+y+'</b>'+(calSelected===todayStr()?' <span class="badge badge-ok">النهاردة</span>':'');
+  const list = calDayAppts(calSelected);
+  if(!list.length){
+    box.innerHTML = '<div class="empty-state">مفيش حجوزات في اليوم ده</div>';
+    return;
+  }
+  box.innerHTML = '<div class="table-scroll"><table><thead><tr><th>الوقت</th><th>المريض</th><th>الهاتف</th><th>الحالة</th></tr></thead><tbody>'+
+    list.map(a=>{
+      const badgeClass = a.status==='تم'?'badge-ok':(a.status==='ملغي'?'badge-due':'badge-status');
+      return '<tr><td class="muted">'+escapeHtml(a.time||'—')+'</td><td><b>'+escapeHtml(a.name)+'</b></td><td class="muted">'+escapeHtml(a.phone||'—')+'</td><td><span class="badge '+badgeClass+'">'+escapeHtml(a.status)+'</span></td></tr>';
+    }).join('')+'</tbody></table></div>';
+}
+function calSelect(ds){ calSelected = ds; renderCalendar(); }
+function calShiftMonth(n){
+  const cur = calMonthCursor();
+  const d = new Date(cur.y, cur.m+n, 1);
+  calCursor = { y:d.getFullYear(), m:d.getMonth() };
+  renderCalendar();
+}
+function calToday(){
+  const d = new Date();
+  calCursor = { y:d.getFullYear(), m:d.getMonth() };
+  calSelected = todayStr();
+  renderCalendar();
+}
+/* Booking from the calendar uses the app's own booking form: same fields, same validation, same save path. */
+function calBookSelected(){
+  if(!calSelected) return;
+  if(!canEdit('appointments')){ alert('الحجز متاح لمن لديه صلاحية تعديل على المواعيد فقط'); return; }
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  document.querySelector('.tab-btn[data-tab="appointments"]').classList.add('active');
+  ['dashboard','patients','appointments','calendar','ortho','ortho-report','inventory','expenses','income','audit','users'].forEach(t=>{
+    document.getElementById('tab-'+t).style.display = (t==='appointments') ? 'block' : 'none';
+  });
+  document.getElementById('a-date').value = calSelected;
+  document.getElementById('appt-form').classList.add('open');
+  document.getElementById('a-name').focus();
+}
 
 /* ============ INVENTORY ============ */
 let pendingItem = null;
