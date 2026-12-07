@@ -1002,6 +1002,64 @@ function isPermissionDenied(e){
   return code === 'permission-denied' || code === 'firestore/permission-denied' ||
          /permission-denied|Missing or insufficient permissions/i.test(code + ' ' + msg);
 }
+/*
+ * The users document decides what this account may see. The SDK gets a short window; if it does not
+ * answer, the same read is repeated once over REST with the signed-in user's own token.
+ * If both fail the app shows a retry and grants nothing: a failed read must never widen access.
+ */
+const PERM_READ_MS = 8000;
+async function readUserViaRest(uid){
+  const user = auth.currentUser;
+  if(!user) throw new Error('no-auth');
+  const token = await user.getIdToken();
+  const res = await fetch(REST_DOCS_BASE+'/users/'+encodeURIComponent(uid), { headers: { Authorization: 'Bearer '+token } });
+  if(res.status === 404) return { exists:false, data:null };
+  if(!res.ok) throw new Error('rest '+res.status+': users');
+  const body = await res.json();
+  const f = (body && body.fields) || {};
+  const data = {};
+  if(f.isAdmin && typeof f.isAdmin.booleanValue === 'boolean') data.isAdmin = f.isAdmin.booleanValue;
+  if(f.username && typeof f.username.stringValue === 'string') data.username = f.username.stringValue;
+  if(f.role && typeof f.role.stringValue === 'string') data.role = f.role.stringValue;
+  if(f.permissions && f.permissions.mapValue && f.permissions.mapValue.fields){
+    data.permissions = {};
+    Object.keys(f.permissions.mapValue.fields).forEach(k=>{
+      const v = f.permissions.mapValue.fields[k];
+      if(v && typeof v.stringValue === 'string') data.permissions[k] = v.stringValue;
+    });
+  }
+  return { exists:true, data };
+}
+async function loadUserDoc(user){
+  const sdk = db.collection('users').doc(user.uid).get()
+    .then(snap=>({ exists: !!snap.exists, data: snap.exists ? (snap.data()||{}) : null }));
+  sdk.catch(()=>{});
+  const timer = new Promise((_,rej)=>setTimeout(()=>rej(new Error('sdk-silent: users')), PERM_READ_MS));
+  timer.catch(()=>{});
+  try{
+    return Object.assign({ ok:true }, await Promise.race([sdk, timer]));
+  }catch(e){
+    console.warn('permissions read: SDK did not answer ('+((e&&e.message)||e)+') — reading the users doc over REST');
+  }
+  try{
+    return Object.assign({ ok:true }, await readUserViaRest(user.uid));
+  }catch(e2){
+    console.error('permissions read failed on both paths', e2);
+    return { ok:false };
+  }
+}
+/* No permissions answer means no permissions — the app stays closed and offers a retry. */
+function showPermFailure(){
+  currentIsAdmin = false; currentPermissions = {}; currentRole = null;
+  document.getElementById('app-root').classList.add('app-hidden');
+  document.getElementById('login-screen').style.display = 'none';
+  showLoadOverlay('failed', 'مش قادرين نتأكد من صلاحيات حسابك دلوقتي — الصفحة مقفولة لحد ما نتأكد، ومفيش حاجة اتغيرت. اضغطي «حاولي تاني».');
+  const title = document.getElementById('load-title');
+  if(title) title.textContent = 'مش قادرين نتأكد من صلاحياتك';
+  const retry = document.getElementById('load-retry');
+  if(retry) retry.onclick = function(){ retry.onclick = null; if(auth.currentUser) bootSession(auth.currentUser); };
+}
+
 async function readDocForLoad(key){
   try{
     return { key, value: await readDocStrict(key), denied: false };
@@ -1061,6 +1119,7 @@ function showLoadOverlay(state, detail){
   const title = document.getElementById('load-title');
   const sub = document.getElementById('load-sub');
   const retry = document.getElementById('load-retry');
+  if(retry) retry.onclick = null;
   if(state === 'loading'){
     if(sp) sp.style.display = 'block';
     if(retry) retry.style.display = 'none';
@@ -1261,26 +1320,22 @@ function applyRolePermissions(){
   document.getElementById('tab-'+firstTab).style.display = 'block';
 }
 
-auth.onAuthStateChanged(async (user)=>{
-  if(location.hash === '#display') return; // display mode has its own flow
-  const loginErr = document.getElementById('login-error');
-  if(user){
+async function bootSession(user){
+    const perm = await loadUserDoc(user);
+    if(!perm.ok){ showPermFailure(); return; }
     let isAdmin = false, permissions = {}, username = user.email;
-    try{
-      const doc = await db.collection('users').doc(user.uid).get();
-      if(doc.exists){
-        const d = doc.data();
-        username = d.username || user.email;
-        if(typeof d.isAdmin === 'boolean' || d.permissions){
-          isAdmin = !!d.isAdmin;
-          permissions = d.permissions || defaultPermissionsFor(isAdmin?'admin':'reception');
-        } else if(d.role){
-          // legacy account created before the permissions system
-          isAdmin = d.role === 'admin';
-          permissions = defaultPermissionsFor(d.role);
-        }
+    if(perm.exists){
+      const d = perm.data || {};
+      username = d.username || user.email;
+      if(typeof d.isAdmin === 'boolean' || d.permissions){
+        isAdmin = !!d.isAdmin;
+        permissions = d.permissions || defaultPermissionsFor(isAdmin?'admin':'reception');
+      } else if(d.role){
+        // legacy account created before the permissions system
+        isAdmin = d.role === 'admin';
+        permissions = defaultPermissionsFor(d.role);
       }
-    }catch(e){ console.error('permissions lookup failed', e); }
+    }
     currentIsAdmin = isAdmin;
     currentPermissions = permissions;
     currentUsername = username;
@@ -1291,6 +1346,13 @@ auth.onAuthStateChanged(async (user)=>{
     document.getElementById('role-pill').textContent = isAdmin ? 'مدير (كل الصلاحيات)' : (username || 'مستخدم');
     applyRolePermissions();
     loadAll();
+}
+
+auth.onAuthStateChanged(async (user)=>{
+  if(location.hash === '#display') return; // display mode has its own flow
+  const loginErr = document.getElementById('login-error');
+  if(user){
+    await bootSession(user);
   } else {
     currentIsAdmin = false; currentPermissions = {}; currentUsername=''; currentRole = null; currentUser = null;
     document.getElementById('app-root').classList.add('app-hidden');
