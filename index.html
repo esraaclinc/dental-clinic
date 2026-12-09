@@ -944,6 +944,7 @@ async function storageSet(key, value){
 
 /* ==== SAVE ENGINE (patch) ==== */
 let loadState = 'idle';           // idle | loading | ok | failed
+const SAVE_TX_MS = 12000;          // a save that has not landed by then is retried over REST instead of hanging
 const loadedSnapshots = {};       // key -> JSON string of the last confirmed server state
 const deniedKeys = new Set();     // docs this account is not allowed to read (permission-denied)
 const READ_TIMEOUT_MS = 45000;
@@ -979,7 +980,7 @@ async function readDocViaRest(key){
 /* A read that fails loudly instead of quietly turning into "no data".
  * The SDK gets a short window; if it does not answer, the same read is repeated over REST.
  * When the SDK answers, nothing changes: REST is never touched. */
-let READ_SDK_MS = 8000;
+let READ_SDK_MS = 1500;        // the SDK's own read stalls now and then; never wait longer than this before retrying over REST
 function readDocStrict(key, ms){
   const total = ms||READ_TIMEOUT_MS;
   const timeout = new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout: '+key)), total));
@@ -1400,6 +1401,62 @@ function logAction(action, detail){
  * - confirms the entry by reading it back; an unconfirmed write is reported, never assumed
  * Returns true only when the server copy is verified to hold the change.
  */
+function withTimeout(promise, ms, label){
+  promise.catch(()=>{});            // the loser of the race must not surface as an unhandled rejection
+  return Promise.race([promise, new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout: '+label)), ms))]);
+}
+
+/* One document over REST, with the server's updateTime so a write can be guarded against overwriting. */
+async function restDocMeta(key){
+  const user = auth.currentUser;
+  if(!user) throw new Error('no-auth: '+key);
+  const token = await user.getIdToken();
+  const res = await fetch(REST_DOCS_BASE+'/clinic-data/'+encodeURIComponent(key), { headers:{ Authorization:'Bearer '+token } });
+  if(res.status === 404) return { value:'', updateTime:null };
+  if(res.status === 403){ const e = new Error('permission-denied: '+key); e.code='permission-denied'; throw e; }
+  if(!res.ok) throw new Error('rest '+res.status+': '+key);
+  const body = await res.json();
+  const value = (body && body.fields && body.fields.value && body.fields.value.stringValue) || '';
+  if(value){ try{ JSON.parse(value); }catch(e){ throw new Error('rest unreadable: '+key); } }
+  return { value, updateTime: (body && body.updateTime) || null };
+}
+
+/*
+ * Write path used only when the SDK transaction does not come back in time.
+ * Same merge against the server's current copy, same guarded write, same read-back confirmation.
+ */
+async function saveListViaRest(key, base, data){
+  let lastErr = null;
+  for(let attempt = 1; attempt <= 2; attempt++){
+    const cur = await restDocMeta(key);
+    const merged = mergeListWithServer(base, safeParseList(cur.value), data);
+    const user = auth.currentUser;
+    if(!user) throw new Error('no-auth: '+key);
+    const token = await user.getIdToken();
+    let url = REST_DOCS_BASE+'/clinic-data/'+encodeURIComponent(key)+'?updateMask.fieldPaths=value';
+    if(cur.updateTime) url += '&currentDocument.updateTime='+encodeURIComponent(cur.updateTime);
+    const res = await fetch(url, {
+      method:'PATCH',
+      headers:{ Authorization:'Bearer '+token, 'Content-Type':'application/json' },
+      body: JSON.stringify({ fields:{ value:{ stringValue: JSON.stringify(merged) } } })
+    });
+    if(res.status === 409 || res.status === 412){ lastErr = new Error('rest write conflicted: '+key); continue; }
+    if(res.status === 403){ const e = new Error('permission-denied: '+key); e.code='permission-denied'; throw e; }
+    if(!res.ok) throw new Error('rest write '+res.status+': '+key);
+    const after = await restDocMeta(key);
+    const confirmed = safeParseList(after.value);
+    const hasIds = merged.every(x=> x && x.id!==undefined && x.id!==null);
+    const landed = hasIds
+      ? merged.every(x=> confirmed.some(y=> y && y.id===x.id))
+      : JSON.stringify(confirmed) === JSON.stringify(merged);
+    if(!landed) throw new Error('rest write not confirmed: '+key);
+    syncArray(data, confirmed);
+    loadedSnapshots[key] = JSON.stringify(confirmed);
+    return true;
+  }
+  throw lastErr || new Error('rest write failed: '+key);
+}
+
 async function saveList(key, data){
   if(loadState !== 'ok'){
     showSaveError('البيانات لسه ما اتحملتش — مفيش حاجة اتسجلت. استني التحميل وحاولي تاني.');
@@ -1413,16 +1470,22 @@ async function saveList(key, data){
   let merged = null;
   try{
     const ref = db.collection('clinic-data').doc(key);
-    await db.runTransaction(async tx=>{
+    await withTimeout(db.runTransaction(async tx=>{
       const snap = await tx.get(ref);
       const server = snap.exists ? safeParseList((snap.data()||{}).value) : [];
       merged = mergeListWithServer(base, data, server);
       tx.set(ref, { value: JSON.stringify(merged) });
-    });
+    }), SAVE_TX_MS, 'save:'+key);
   }catch(e){
-    console.error('save failed', key, e);
-    showSaveError('لم يتم الحفظ — تأكدي من الاتصال وحاولي تاني. مفيش حاجة اتسجلت.');
-    return false;
+    console.warn('transaction save did not finish for '+key+' — writing over REST instead', e);
+    try{
+      await saveListViaRest(key, base, data);   // merges, writes with a guard, confirms and syncs
+      return true;
+    }catch(e2){
+      console.error('save failed', key, e, e2);
+      showSaveError('لم يتم الحفظ — تأكدي من الاتصال وحاولي تاني. مفيش حاجة اتسجلت.');
+      return false;
+    }
   }
   try{
     const confirmed = safeParseList(await readDocStrict(key));
