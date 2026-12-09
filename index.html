@@ -1483,10 +1483,11 @@ async function loadAll(){
   try{ orthoClinicSharePct = byKey['ortho-settings'] ? (JSON.parse(byKey['ortho-settings']).clinicSharePercent ?? 35) : 35; }catch(e){ orthoClinicSharePct=35; }
   listKeys.forEach(k=>{ loadedSnapshots[k] = JSON.stringify(byKey[k] ? safeParseList(byKey[k]) : []); });
   loadState = 'ok';
-  await checkMonthlyClosing();
   renderPatients(); renderAppointments(); renderItems(); renderInvLog(); renderExpenses(); renderIncome(); renderOrtho(); renderOrthoReport(); renderAudit(); renderClosedMonths(); renderCalendar();
   setRepPeriod('month');
   showLoadOverlay('hide');
+  // the monthly closing check runs after the app is usable; it never holds the first screen
+  checkMonthlyClosing().then(()=>{ renderClosedMonths(); renderDashboard(); }).catch(e=>console.warn('monthly closing check skipped', e));
 }
 
 /* ============ MONTHLY CLOSING ============ */
