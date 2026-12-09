@@ -1008,7 +1008,7 @@ function isPermissionDenied(e){
  * answer, the same read is repeated once over REST with the signed-in user's own token.
  * If both fail the app shows a retry and grants nothing: a failed read must never widen access.
  */
-const PERM_READ_MS = 8000;
+const PERM_READ_MS = 1500;       // same as READ_SDK_MS: the SDK stalls now and then, REST answers in ~400ms
 async function readUserViaRest(uid){
   const user = auth.currentUser;
   if(!user) throw new Error('no-auth');
