@@ -3,7 +3,7 @@
  * Her data is cached by the app itself (localStorage), not here: the clinic documents
  * change constantly, so this worker never stores or serves them.
  */
-const VERSION = 'clinic-shell-v4';
+const VERSION = 'clinic-shell-v5';
 const SHELL = [
   './',
   './index.html',
