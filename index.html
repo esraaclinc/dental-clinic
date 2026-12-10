@@ -1060,8 +1060,24 @@ async function loadUserDoc(user){
     return Object.assign({ ok:true }, await readUserViaRest(user.uid));
   }catch(e2){
     console.error('permissions read failed on both paths', e2);
-    return { ok:false };
+    return { ok:false, denied: isPermissionDenied(e2) };
   }
+}
+/* The last profile the server confirmed for this account, kept so the app can be opened
+ * with no connection. It is only used when the account matches and the read failed for a
+ * network reason — a permission answer of "no" always keeps the app closed. */
+const PROFILE_KEY = 'clinic-profile-v1';
+function saveCachedProfile(uid, profile){
+  try{ localStorage.setItem(PROFILE_KEY, JSON.stringify({ uid, at: Date.now(), profile })); }catch(e){}
+}
+function readCachedProfile(uid){
+  try{
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if(!raw) return null;
+    const rec = JSON.parse(raw);
+    if(!rec || rec.uid !== uid || !rec.profile) return null;
+    return rec;
+  }catch(e){ return null; }
 }
 /* No permissions answer means no permissions — the app stays closed and offers a retry. */
 function showPermFailure(){
@@ -1336,8 +1352,15 @@ function applyRolePermissions(){
 }
 
 async function bootSession(user){
-    const perm = await loadUserDoc(user);
-    if(!perm.ok){ showPermFailure(); return; }
+    let perm = await loadUserDoc(user);
+    let usedCachedProfile = false;
+    if(!perm.ok){
+      const cached = perm.denied ? null : readCachedProfile(user.uid);
+      if(!cached){ showPermFailure(); return; }
+      console.warn('no connection: opening with the profile saved at '+new Date(cached.at).toISOString());
+      perm = { ok:true, exists:true, data: cached.profile };
+      usedCachedProfile = true;
+    }
     let isAdmin = false, permissions = {}, username = user.email;
     if(perm.exists){
       const d = perm.data || {};
@@ -1351,6 +1374,10 @@ async function bootSession(user){
         permissions = defaultPermissionsFor(d.role);
       }
     }
+    if(!usedCachedProfile){
+      saveCachedProfile(user.uid, { username: username, isAdmin: isAdmin, permissions: permissions, email: user.email });
+    }
+    window.__offlineProfile = usedCachedProfile;
     currentIsAdmin = isAdmin;
     currentPermissions = permissions;
     currentUsername = username;
