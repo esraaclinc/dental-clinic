@@ -1776,6 +1776,7 @@ function collisionsFor(baseArr, mineArr, serverArr){
     const b = base.get(id), sv = server.get(id);
     const mineChanged = !b || JSON.stringify(b) !== JSON.stringify(rec);
     if(!mineChanged || !sv) return;
+    if(JSON.stringify(sv) === JSON.stringify(rec)) return;   // same record on both sides: nothing to overwrite
     if(!b){ hits.push({ id: id, why:'added-both', mine: rec, server: sv }); return; }
     if(JSON.stringify(sv) !== JSON.stringify(b)) hits.push({ id: id, why:'edited-both', mine: rec, server: sv });
   });
@@ -3473,7 +3474,7 @@ if(location.hash === '#display'){
 /* the app shell is kept for offline use so the system opens with no connection.
  * The page fills the same cache the worker serves from, so the shell is there even when the
  * browser skips the worker's own install step. Keep SHELL_CACHE in step with VERSION in sw.js. */
-const SHELL_CACHE = 'clinic-shell-v6';
+const SHELL_CACHE = 'clinic-shell-v7';
 const SHELL_URLS = ['./','./index.html','./requests.html','./manifest.webmanifest',
   './icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png','./icons/apple-touch-icon.png',
   'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js',
