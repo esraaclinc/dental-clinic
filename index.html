@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>عيادة د. إسراء عبدالحافظ — نظام الإدارة</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#B8912F">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="عيادة د. إسراء">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -188,6 +195,8 @@
   @keyframes spin{to{transform:rotate(360deg);}}
   #save-error-banner{position:fixed;bottom:0;left:0;right:0;background:var(--danger);color:#fff;padding:12px 16px;font-size:13px;font-weight:700;text-align:center;z-index:2100;display:none;box-shadow:0 -4px 16px rgba(0,0,0,0.2);}
   #save-error-banner button{background:#fff;color:var(--danger);border:0;border-radius:8px;padding:4px 10px;margin-inline-start:10px;font-family:inherit;font-weight:700;cursor:pointer;}
+  #offline-banner{position:fixed;top:0;left:0;right:0;background:var(--teal-deep);color:#fff;padding:8px 12px;font-size:12.5px;font-weight:700;text-align:center;z-index:2200;display:none;box-shadow:0 4px 16px rgba(0,0,0,0.2);}
+  #offline-banner button{background:var(--gold);color:#26221B;border:0;border-radius:8px;padding:3px 10px;margin-inline-start:10px;font-family:inherit;font-weight:700;cursor:pointer;}
 
   /* ---- Doctor display screen ---- */
   #display-root{display:none;min-height:100vh;background:linear-gradient(135deg,var(--teal-deep),#1a1a1c);padding:30px;}
@@ -229,6 +238,11 @@
 <div id="save-error-banner">
   <span id="save-error-text">لم يتم الحفظ — تأكدي من الاتصال وحاولي تاني</span>
   <button onclick="hideSaveError()">تمام</button>
+</div>
+
+<div id="offline-banner">
+  <span id="offline-text">مفيش نت — بتحصلي على البيانات من نسخة محفوظة</span>
+  <button onclick="loadAll()">حدّثي</button>
 </div>
 
 <div id="login-screen">
@@ -1466,6 +1480,10 @@ async function saveList(key, data){
     console.warn('save skipped — this account cannot see '+key);
     return false;
   }
+  if(window.__offlineSnapshot){
+    showSaveError('مفيش نت — اللي على الشاشة نسخة محفوظة. التعديل مش هيتحفظ دلوقتي؛ لما النت يرجع اضغطي «حدّثي» فوق.');
+    return false;
+  }
   const base = loadedSnapshots[key] ? safeParseList(loadedSnapshots[key]) : [];
   let merged = null;
   try{
@@ -1523,16 +1541,32 @@ async function loadAll(){
     }
   }
   if(!raw){
+    const snap = readOfflineSnapshot();
+    if(snap){
+      console.warn('offline: showing the saved copy from '+new Date(snap.at).toISOString());
+      window.__offlineSnapshot = true;
+      window.__offlineAt = snap.at;
+      applyLists(snap.byKey, true);
+      return;
+    }
     console.error('loadAll failed', lastErr);
     loadState = 'failed';
     showLoadOverlay('failed');
     return;
   }
+  window.__offlineSnapshot = false;
   const byKey = {};
   deniedKeys.clear();
   raw.forEach(r=>{ byKey[r.key] = r.value; if(r.denied) deniedKeys.add(r.key); });
   if(deniedKeys.has('closed-months')) deniedKeys.add('active-month');   // same dashboard module
   if(deniedKeys.size) console.warn('docs not available to this account: '+Array.from(deniedKeys).join(', '));
+  try{ localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ at: Date.now(), byKey })); }
+  catch(e){ console.warn('offline copy not saved', e); }
+  applyLists(byKey, false);
+}
+
+/* Fills the app from a key->rawJSON map, whether it came from the server or from the saved copy. */
+function applyLists(byKey, offline){
   patients      = safeParseList(byKey['patients-list']);
   patients.forEach(p=>{ if(!Array.isArray(p.payments)) p.payments=[]; p.payments.forEach((pay,i)=>{ if(pay.id===undefined||pay.id===null||pay.id===''){ pay.id = 'pay-'+p.id+'-'+i+'-'+(pay.date||''); } }); });
   appointments  = safeParseList(byKey['appointments-list']);
@@ -1544,13 +1578,42 @@ async function loadAll(){
   auditLog      = safeParseList(byKey['audit-log']);
   closedMonths  = safeParseList(byKey['closed-months']);
   try{ orthoClinicSharePct = byKey['ortho-settings'] ? (JSON.parse(byKey['ortho-settings']).clinicSharePercent ?? 35) : 35; }catch(e){ orthoClinicSharePct=35; }
-  listKeys.forEach(k=>{ loadedSnapshots[k] = JSON.stringify(byKey[k] ? safeParseList(byKey[k]) : []); });
+  ['patients-list','appointments-list','inventory-items','inventory-log','expenses-list','other-income-list','ortho-patients-list','audit-log','closed-months'].forEach(k=>{ loadedSnapshots[k] = JSON.stringify(byKey[k] ? safeParseList(byKey[k]) : []); });
   loadState = 'ok';
   renderPatients(); renderAppointments(); renderItems(); renderInvLog(); renderExpenses(); renderIncome(); renderOrtho(); renderOrthoReport(); renderAudit(); renderClosedMonths(); renderCalendar();
   setRepPeriod('month');
   showLoadOverlay('hide');
+  if(offline){ showOfflineBanner(); return; }   // no connection: read only, nothing is written
+  hideOfflineBanner();
   // the monthly closing check runs after the app is usable; it never holds the first screen
   checkMonthlyClosing().then(()=>{ renderClosedMonths(); renderDashboard(); }).catch(e=>console.warn('monthly closing check skipped', e));
+}
+
+/* ---- offline copy of her data (reading only; writes need the network) ---- */
+const SNAPSHOT_KEY = 'clinic-offline-copy-v1';
+const SNAPSHOT_MAX_AGE_MS = 30*24*60*60*1000;
+function readOfflineSnapshot(){
+  try{
+    const raw = localStorage.getItem(SNAPSHOT_KEY);
+    if(!raw) return null;
+    const snap = JSON.parse(raw);
+    if(!snap || !snap.byKey || !snap.at) return null;
+    if(Date.now() - snap.at > SNAPSHOT_MAX_AGE_MS) return null;
+    if(!Array.isArray(safeParseList(snap.byKey['patients-list']))) return null;
+    return snap;
+  }catch(e){ return null; }
+}
+function showOfflineBanner(){
+  const el = document.getElementById('offline-banner');
+  const txt = document.getElementById('offline-text');
+  if(!el || !txt) return;
+  const when = window.__offlineAt ? new Date(window.__offlineAt).toLocaleString('ar-EG') : '—';
+  txt.textContent = 'مفيش نت — اللي على الشاشة نسخة محفوظة آخر تحديث '+when+'. القراءة شغالة، والتعديل مش هيتحفظ.';
+  el.style.display = 'block';
+}
+function hideOfflineBanner(){
+  const el = document.getElementById('offline-banner');
+  if(el) el.style.display = 'none';
 }
 
 /* ============ MONTHLY CLOSING ============ */
@@ -3069,6 +3132,14 @@ function initDisplayMode(){
 
 if(location.hash === '#display'){
   initDisplayMode();
+}
+
+/* the app shell is kept by the service worker so the system opens with no connection */
+if('serviceWorker' in navigator){
+  window.addEventListener('load', function(){
+    navigator.serviceWorker.register('sw.js').then(function(r){ console.log('offline shell ready:', r.scope); })
+      .catch(function(e){ console.warn('service worker registration failed', e); });
+  });
 }
 </script>
 
