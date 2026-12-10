@@ -3,7 +3,7 @@
  * Her data is cached by the app itself (localStorage), not here: the clinic documents
  * change constantly, so this worker never stores or serves them.
  */
-const VERSION = 'clinic-shell-v1';
+const VERSION = 'clinic-shell-v2';
 const SHELL = [
   './',
   './index.html',
@@ -52,7 +52,14 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (NEVER_CACHE.some(h => url.hostname.endsWith(h))) return;   // live data: always the network
+  if (NEVER_CACHE.some(h => url.hostname.endsWith(h))) {          // live data: always the network
+    /* test hook: while the offline-test entry exists, live-data calls fail like a dead connection */
+    event.respondWith((async () => {
+      if (await forcedOffline()) return Response.error();
+      return fetch(req);
+    })());
+    return;
+  }
 
   event.respondWith((async () => {
     const offline = await forcedOffline();
