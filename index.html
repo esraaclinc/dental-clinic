@@ -1218,6 +1218,7 @@ async function commitNewEntry(key, list, entry, render, onSaved, errorMsg){
 /* ==== END SAVE ENGINE ==== */
 
 /* ============ STATE ============ */
+let currentUid = null;      // the account whose copy/queue is on this phone right now
 let patients = [];
 let appointments = [];
 let items = [];
@@ -1376,6 +1377,8 @@ function applyRolePermissions(){
 }
 
 async function bootSession(user){
+    currentUid = user.uid;      // every stored copy below belongs to this account
+    migrateOwnStores();
     let perm = await loadUserDoc(user);
     let usedCachedProfile = false;
     if(!perm.ok){
@@ -1420,7 +1423,9 @@ auth.onAuthStateChanged(async (user)=>{
   if(user){
     await bootSession(user);
   } else {
+    currentUid = null;
     currentIsAdmin = false; currentPermissions = {}; currentUsername=''; currentRole = null; currentUser = null;
+    hideOfflineBanner(); updateSyncStrip();
     document.getElementById('app-root').classList.add('app-hidden');
     document.getElementById('login-screen').style.display = 'flex';
     document.getElementById('login-user').value = '';
@@ -1630,7 +1635,7 @@ async function loadAll(){
   raw.forEach(r=>{ byKey[r.key] = r.value; if(r.denied) deniedKeys.add(r.key); });
   if(deniedKeys.has('closed-months')) deniedKeys.add('active-month');   // same dashboard module
   if(deniedKeys.size) console.warn('docs not available to this account: '+Array.from(deniedKeys).join(', '));
-  try{ localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ at: Date.now(), byKey })); }
+  try{ localStorage.setItem(accountStore(SNAPSHOT_KEY), JSON.stringify({ at: Date.now(), byKey })); }
   catch(e){ console.warn('offline copy not saved', e); }
   applyLists(byKey, false);
   precacheShell();          // keep the offline shell current while the connection is good
@@ -1665,10 +1670,27 @@ function applyLists(byKey, offline){
 
 /* ---- offline copy of her data (reading only; writes need the network) ---- */
 const SNAPSHOT_KEY = 'clinic-offline-copy-v1';
+/* The saved copy, the waiting changes and the conflicts belong to one account. They are stored
+ * under that account's id, so another account on the same phone starts with nothing of hers and
+ * her waiting edits are never put on top of another account's data. */
+function accountStore(base){ return base + ':' + (currentUid || 'guest'); }
+function migrateOwnStores(){
+  try{
+    const prof = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
+    if(!prof || !prof.uid || prof.uid !== currentUid) return;   // not the account that wrote them
+    [SNAPSHOT_KEY, 'clinic-queue-v1', 'clinic-conflict-v1'].forEach(function(base){
+      const legacy = localStorage.getItem(base);
+      if(legacy === null) return;
+      const bound = accountStore(base);
+      if(localStorage.getItem(bound) === null) localStorage.setItem(bound, legacy);
+      localStorage.removeItem(base);
+    });
+  }catch(e){ console.warn('old stores not moved to the account', e); }
+}
 const SNAPSHOT_MAX_AGE_MS = 30*24*60*60*1000;
 function readOfflineSnapshot(){
   try{
-    const raw = localStorage.getItem(SNAPSHOT_KEY);
+    const raw = localStorage.getItem(accountStore(SNAPSHOT_KEY));
     if(!raw) return null;
     const snap = JSON.parse(raw);
     if(!snap || !snap.byKey || !snap.at) return null;
@@ -1701,17 +1723,17 @@ const LIST_LABELS = {
 function listLabel(key){ return LIST_LABELS[key] || key; }
 function readQueue(){
   try{
-    const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || '{"items":[],"lastSync":null}');
+    const q = JSON.parse(localStorage.getItem(accountStore(QUEUE_KEY)) || '{"items":[],"lastSync":null}');
     if(!Array.isArray(q.items)) q.items = [];
     return q;
   }catch(e){ return { items:[], lastSync:null }; }
 }
 function writeQueue(q){
-  try{ localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); }
+  try{ localStorage.setItem(accountStore(QUEUE_KEY), JSON.stringify(q)); }
   catch(e){ console.error('the waiting change could not be saved on the phone', e); showSaveError('المساحة على الموبايل مش كفاية — التعديل مش محفوظ.'); }
 }
-function readConflicts(){ try{ const c = JSON.parse(localStorage.getItem(CONFLICT_KEY)||'[]'); return Array.isArray(c)?c:[]; }catch(e){ return []; } }
-function writeConflicts(c){ try{ localStorage.setItem(CONFLICT_KEY, JSON.stringify(c)); }catch(e){ console.error('conflict list not saved', e); } }
+function readConflicts(){ try{ const c = JSON.parse(localStorage.getItem(accountStore(CONFLICT_KEY))||'[]'); return Array.isArray(c)?c:[]; }catch(e){ return []; } }
+function writeConflicts(c){ try{ localStorage.setItem(accountStore(CONFLICT_KEY), JSON.stringify(c)); }catch(e){ console.error('conflict list not saved', e); } }
 function pendingCount(){ return readQueue().items.length; }
 
 function enqueueChange(key, data){
@@ -3451,7 +3473,7 @@ if(location.hash === '#display'){
 /* the app shell is kept for offline use so the system opens with no connection.
  * The page fills the same cache the worker serves from, so the shell is there even when the
  * browser skips the worker's own install step. Keep SHELL_CACHE in step with VERSION in sw.js. */
-const SHELL_CACHE = 'clinic-shell-v5';
+const SHELL_CACHE = 'clinic-shell-v6';
 const SHELL_URLS = ['./','./index.html','./requests.html','./manifest.webmanifest',
   './icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png','./icons/apple-touch-icon.png',
   'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js',
