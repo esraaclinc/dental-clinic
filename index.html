@@ -1528,6 +1528,17 @@ async function saveList(key, data){
 async function loadAll(){
   loadState = 'loading';
   showLoadOverlay('loading');
+  /* no connection at all: go straight to the saved copy instead of waiting on timeouts */
+  if(navigator.onLine === false){
+    const snapOffline = readOfflineSnapshot();
+    if(snapOffline){
+      console.warn('device reports no connection: showing the saved copy from '+new Date(snapOffline.at).toISOString());
+      window.__offlineSnapshot = true;
+      window.__offlineAt = snapOffline.at;
+      applyLists(snapOffline.byKey, true);
+      return;
+    }
+  }
   const listKeys = ['patients-list','appointments-list','inventory-items','inventory-log','expenses-list','other-income-list','ortho-patients-list','audit-log','closed-months'];
   const allKeys = listKeys.concat(['ortho-settings']);
   let raw, lastErr = null;
