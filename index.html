@@ -1656,6 +1656,7 @@ function applyLists(byKey, offline){
   renderPatients(); renderAppointments(); renderItems(); renderInvLog(); renderExpenses(); renderIncome(); renderOrtho(); renderOrthoReport(); renderAudit(); renderClosedMonths(); renderCalendar();
   setRepPeriod('month');
   showLoadOverlay('hide');
+  updateSyncStrip();        // anything waiting on the phone is visible as soon as the app opens
   if(offline){ showOfflineBanner(); return; }   // no connection: read only, nothing is written
   hideOfflineBanner();
   // the monthly closing check runs after the app is usable; it never holds the first screen
@@ -3450,7 +3451,7 @@ if(location.hash === '#display'){
 /* the app shell is kept for offline use so the system opens with no connection.
  * The page fills the same cache the worker serves from, so the shell is there even when the
  * browser skips the worker's own install step. Keep SHELL_CACHE in step with VERSION in sw.js. */
-const SHELL_CACHE = 'clinic-shell-v4';
+const SHELL_CACHE = 'clinic-shell-v5';
 const SHELL_URLS = ['./','./index.html','./requests.html','./manifest.webmanifest',
   './icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png','./icons/apple-touch-icon.png',
   'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js',
