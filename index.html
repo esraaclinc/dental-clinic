@@ -1601,6 +1601,7 @@ async function loadAll(){
   try{ localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ at: Date.now(), byKey })); }
   catch(e){ console.warn('offline copy not saved', e); }
   applyLists(byKey, false);
+  precacheShell();          // keep the offline shell current while the connection is good
 }
 
 /* Fills the app from a key->rawJSON map, whether it came from the server or from the saved copy. */
@@ -3172,7 +3173,32 @@ if(location.hash === '#display'){
   initDisplayMode();
 }
 
-/* the app shell is kept by the service worker so the system opens with no connection */
+/* the app shell is kept for offline use so the system opens with no connection.
+ * The page fills the same cache the worker serves from, so the shell is there even when the
+ * browser skips the worker's own install step. Keep SHELL_CACHE in step with VERSION in sw.js. */
+const SHELL_CACHE = 'clinic-shell-v3';
+const SHELL_URLS = ['./','./index.html','./requests.html','./manifest.webmanifest',
+  './icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png','./icons/apple-touch-icon.png',
+  'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js',
+  'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js',
+  'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js',
+  'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js',
+  'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500&display=swap'];
+async function precacheShell(){
+  try{
+    if(!('caches' in window)) return;
+    const cache = await caches.open(SHELL_CACHE);
+    const have = new Set((await cache.keys()).map(r=>r.url));
+    await Promise.all(SHELL_URLS.map(async function(u){
+      const abs = new URL(u, location.href).href;
+      if(have.has(abs)) return;
+      try{ await cache.add(new Request(abs, {cache:'reload'})); }
+      catch(e){ console.warn('shell: could not keep '+u, e); }
+    }));
+    console.log('offline shell kept in '+SHELL_CACHE);
+  }catch(e){ console.warn('offline shell not refreshed', e); }
+}
+window.addEventListener('online', function(){ precacheShell(); });
 if('serviceWorker' in navigator){
   window.addEventListener('load', function(){
     navigator.serviceWorker.register('sw.js').then(function(r){ console.log('offline shell ready:', r.scope); })
