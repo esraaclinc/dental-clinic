@@ -197,6 +197,16 @@
   #save-error-banner button{background:#fff;color:var(--danger);border:0;border-radius:8px;padding:4px 10px;margin-inline-start:10px;font-family:inherit;font-weight:700;cursor:pointer;}
   #offline-banner{position:fixed;top:0;left:0;right:0;background:var(--teal-deep);color:#fff;padding:8px 12px;font-size:12.5px;font-weight:700;text-align:center;z-index:2200;display:none;box-shadow:0 4px 16px rgba(0,0,0,0.2);}
   #offline-banner button{background:var(--gold);color:#26221B;border:0;border-radius:8px;padding:3px 10px;margin-inline-start:10px;font-family:inherit;font-weight:700;cursor:pointer;}
+  #sync-strip{position:fixed;bottom:0;left:0;right:0;background:#1F3A3D;color:#fff;padding:9px 14px;font-size:12.5px;font-weight:700;z-index:2150;display:none;box-shadow:0 -4px 16px rgba(0,0,0,0.2);text-align:center;}
+  #sync-strip.ok{background:#2E6B4F;}
+  #sync-strip.warn{background:#8A5A12;}
+  #sync-strip button{background:var(--gold);color:#26221B;border:0;border-radius:8px;padding:3px 10px;margin-inline-start:10px;font-family:inherit;font-weight:700;cursor:pointer;}
+  #conflict-panel{position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:2300;display:none;align-items:center;justify-content:center;padding:18px;}
+  #conflict-panel .cp-card{background:var(--surface);border-radius:16px;max-width:520px;width:100%;padding:20px;max-height:80vh;overflow:auto;}
+  .cp-item{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;}
+  .cp-item h4{margin:0 0 6px;font-size:14px;color:var(--teal-deep);}
+  .cp-item p{margin:0 0 8px;font-size:12.5px;color:var(--ink-soft);line-height:1.7;}
+  .cp-item button{border:0;border-radius:8px;padding:6px 12px;font-family:inherit;font-weight:700;cursor:pointer;margin-inline-end:8px;}
 
   /* ---- Doctor display screen ---- */
   #display-root{display:none;min-height:100vh;background:linear-gradient(135deg,var(--teal-deep),#1a1a1c);padding:30px;}
@@ -243,6 +253,20 @@
 <div id="offline-banner">
   <span id="offline-text">مفيش نت — بتحصلي على البيانات من نسخة محفوظة</span>
   <button onclick="loadAll()">حدّثي</button>
+</div>
+
+<div id="sync-strip">
+  <span id="sync-text"></span>
+  <button id="sync-btn" onclick="syncStripAction()">ارفعي دلوقتي</button>
+</div>
+
+<div id="conflict-panel">
+  <div class="cp-card">
+    <h3 style="margin:0 0 10px;color:var(--teal-deep);font-family:'Cairo',sans-serif;font-size:16px">تعديلات محتاجة قرارك</h3>
+    <p id="cp-intro" style="font-size:12.5px;color:var(--ink-soft);line-height:1.8;margin:0 0 12px"></p>
+    <div id="cp-list"></div>
+    <button onclick="hideConflictPanel()" style="border:0;border-radius:8px;padding:8px 14px;background:var(--line);font-family:inherit;font-weight:700;cursor:pointer">أجّلي القرار</button>
+  </div>
 </div>
 
 <div id="login-screen">
@@ -1507,9 +1531,12 @@ async function saveList(key, data){
     console.warn('save skipped — this account cannot see '+key);
     return false;
   }
-  if(window.__offlineSnapshot){
-    showSaveError('مفيش نت — اللي على الشاشة نسخة محفوظة. التعديل مش هيتحفظ دلوقتي؛ لما النت يرجع اضغطي «حدّثي» فوق.');
-    return false;
+  /* no connection (or a change of hers is already waiting): keep the change on the phone and
+   * upload it when the connection is back. Nothing is written to the server from here. */
+  if(window.__offlineSnapshot || navigator.onLine === false || readQueue().items.some(it=>it.key===key)){
+    enqueueChange(key, data);
+    showSavedLocally();
+    return true;
   }
   const base = loadedSnapshots[key] ? safeParseList(loadedSnapshots[key]) : [];
   let merged = null;
@@ -1528,6 +1555,11 @@ async function saveList(key, data){
       return true;
     }catch(e2){
       console.error('save failed', key, e, e2);
+      if(looksOffline(e2)){
+        enqueueChange(key, data);
+        showSavedLocally();
+        return true;
+      }
       showSaveError('لم يتم الحفظ — تأكدي من الاتصال وحاولي تاني. مفيش حاجة اتسجلت.');
       return false;
     }
@@ -1602,10 +1634,12 @@ async function loadAll(){
   catch(e){ console.warn('offline copy not saved', e); }
   applyLists(byKey, false);
   precacheShell();          // keep the offline shell current while the connection is good
+  syncNow();                // upload anything that was waiting for a connection
 }
 
 /* Fills the app from a key->rawJSON map, whether it came from the server or from the saved copy. */
 function applyLists(byKey, offline){
+  try{ readQueue().items.forEach(it=>{ byKey[it.key] = it.data; }); }catch(e){}
   patients      = safeParseList(byKey['patients-list']);
   patients.forEach(p=>{ if(!Array.isArray(p.payments)) p.payments=[]; p.payments.forEach((pay,i)=>{ if(pay.id===undefined||pay.id===null||pay.id===''){ pay.id = 'pay-'+p.id+'-'+i+'-'+(pay.date||''); } }); });
   appointments  = safeParseList(byKey['appointments-list']);
@@ -1647,12 +1681,252 @@ function showOfflineBanner(){
   const txt = document.getElementById('offline-text');
   if(!el || !txt) return;
   const when = window.__offlineAt ? new Date(window.__offlineAt).toLocaleString('ar-EG') : '—';
-  txt.textContent = 'مفيش نت — اللي على الشاشة نسخة محفوظة آخر تحديث '+when+'. القراءة شغالة، والتعديل مش هيتحفظ.';
+  txt.textContent = 'مفيش نت — اللي على الشاشة نسخة محفوظة آخر تحديث '+when+'. القراءة والتعديل شغالين، وتعديلاتك بتتحفظ على الموبايل وتترفع لما النت يرجع.';
   el.style.display = 'block';
 }
 function hideOfflineBanner(){
   const el = document.getElementById('offline-banner');
   if(el) el.style.display = 'none';
+}
+
+/* ---- changes made with no connection: kept on the phone, uploaded when it is back ---- */
+const QUEUE_KEY = 'clinic-queue-v1';
+const CONFLICT_KEY = 'clinic-conflict-v1';
+const LIST_LABELS = {
+  'patients-list':'المرضى', 'appointments-list':'المواعيد', 'inventory-items':'المخزون',
+  'inventory-log':'حركة المخزون', 'expenses-list':'المصروفات', 'other-income-list':'الوارد',
+  'ortho-patients-list':'التقويم', 'audit-log':'سجل النشاط', 'closed-months':'الشهور المقفولة'
+};
+function listLabel(key){ return LIST_LABELS[key] || key; }
+function readQueue(){
+  try{
+    const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || '{"items":[],"lastSync":null}');
+    if(!Array.isArray(q.items)) q.items = [];
+    return q;
+  }catch(e){ return { items:[], lastSync:null }; }
+}
+function writeQueue(q){
+  try{ localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); }
+  catch(e){ console.error('the waiting change could not be saved on the phone', e); showSaveError('المساحة على الموبايل مش كفاية — التعديل مش محفوظ.'); }
+}
+function readConflicts(){ try{ const c = JSON.parse(localStorage.getItem(CONFLICT_KEY)||'[]'); return Array.isArray(c)?c:[]; }catch(e){ return []; } }
+function writeConflicts(c){ try{ localStorage.setItem(CONFLICT_KEY, JSON.stringify(c)); }catch(e){ console.error('conflict list not saved', e); } }
+function pendingCount(){ return readQueue().items.length; }
+
+function enqueueChange(key, data){
+  const q = readQueue();
+  const existing = q.items.find(it=>it.key===key);
+  const base = existing ? existing.base : (loadedSnapshots[key] || '[]');
+  const item = { key: key, base: base, data: JSON.stringify(data), at: Date.now(), force: !!(existing && existing.force) };
+  if(existing) Object.assign(existing, item); else q.items.push(item);
+  writeQueue(q);
+  updateSyncStrip();
+  return true;
+}
+function looksOffline(e){
+  if(navigator.onLine === false) return true;
+  const m = String((e && (e.message || e.code)) || e);
+  if(/permission|conflict|denied/i.test(m)) return false;
+  return /failed to fetch|network|offline|unavailable|timeout|deadline|sdk-silent|rest 5[0-9][0-9]|load failed|timed out/i.test(m);
+}
+function showSavedLocally(){
+  const el = document.getElementById('save-error-banner');
+  if(!el) return;
+  const txt = document.getElementById('save-error-text');
+  if(txt) txt.textContent = 'اتحفظ على الموبايل ✓ — هيتزامن مع السيرفر أول ما النت يرجع.';
+  el.style.background = '#2E6B4F';
+  el.style.display = 'block';
+  clearTimeout(window.__saveErrT);
+  window.__saveErrT = setTimeout(()=>{ el.style.display='none'; el.style.background=''; }, 7000);
+}
+
+/* what changed since the last version the server confirmed for this record */
+function byIdOf(list){ const m = new Map(); (list||[]).forEach(x=>{ if(x && x.id!==undefined && x.id!==null) m.set(String(x.id), x); }); return m; }
+function recordLabel(rec){
+  if(!rec) return '—';
+  return rec.name || rec.desc || rec.itemName || rec.month || rec.username || ('#' + (rec.id!==undefined ? rec.id : ''));
+}
+function collisionsFor(baseArr, mineArr, serverArr){
+  const base = byIdOf(baseArr), mine = byIdOf(mineArr), server = byIdOf(serverArr);
+  const hits = [];
+  mine.forEach((rec, id)=>{
+    const b = base.get(id), sv = server.get(id);
+    const mineChanged = !b || JSON.stringify(b) !== JSON.stringify(rec);
+    if(!mineChanged || !sv) return;
+    if(!b){ hits.push({ id: id, why:'added-both', mine: rec, server: sv }); return; }
+    if(JSON.stringify(sv) !== JSON.stringify(b)) hits.push({ id: id, why:'edited-both', mine: rec, server: sv });
+  });
+  base.forEach((rec, id)=>{
+    if(mine.has(id)) return;
+    const sv = server.get(id);
+    if(sv && JSON.stringify(sv) !== JSON.stringify(rec)) hits.push({ id: id, why:'deleted-both', server: sv });
+  });
+  return hits;
+}
+
+let syncRunning = false;
+function setSyncStrip(kind, text, showButton){
+  const el = document.getElementById('sync-strip');
+  if(!el) return;
+  const t = document.getElementById('sync-text');
+  if(t) t.textContent = text;
+  el.className = (kind==='ok' ? 'ok' : (kind==='warn' ? 'warn' : ''));
+  el.style.display = 'block';
+  const b = document.getElementById('sync-btn');
+  if(b) b.style.display = showButton ? 'inline-block' : 'none';
+}
+function updateSyncStrip(){
+  const q = readQueue(), cs = readConflicts();
+  if(q.items.length){
+    const names = q.items.map(it=>listLabel(it.key)).join('، ');
+    const last = q.lastSync ? new Date(q.lastSync).toLocaleString('ar-EG') : 'لسه مفيش';
+    setSyncStrip('queued', 'فيه ' + q.items.length + ' تعديل محفوظ على الموبايل مستني الرفع (' + names + ') — آخر مزامنة: ' + last, navigator.onLine !== false);
+    return;
+  }
+  if(cs.length){
+    setSyncStrip('warn', 'فيه ' + cs.length + ' تعديل محتاج قرارك — حد عدّل نفس السجلات من مكان تاني', true);
+    return;
+  }
+  const el = document.getElementById('sync-strip');
+  if(el) el.style.display = 'none';
+}
+function syncStripAction(){
+  const cs = readConflicts();
+  if(cs.length && !readQueue().items.length){ showConflictPanel(); return; }
+  syncNow();
+}
+
+async function writeListRest(key, merged, updateTime){
+  const user = auth.currentUser;
+  if(!user) throw new Error('no-auth: ' + key);
+  const token = await user.getIdToken();
+  let url = REST_DOCS_BASE + '/clinic-data/' + encodeURIComponent(key) + '?updateMask.fieldPaths=value';
+  if(updateTime) url += '&currentDocument.updateTime=' + encodeURIComponent(updateTime);
+  const res = await fetch(url, {
+    method:'PATCH',
+    headers:{ Authorization:'Bearer ' + token, 'Content-Type':'application/json' },
+    body: JSON.stringify({ fields:{ value:{ stringValue: JSON.stringify(merged) } } })
+  });
+  if(res.status === 409 || res.status === 412){ const e = new Error('server changed meanwhile'); e.retry = true; throw e; }
+  if(res.status === 403){ const e = new Error('permission-denied: ' + key); e.code = 'permission-denied'; throw e; }
+  if(!res.ok) throw new Error('rest write ' + res.status + ': ' + key);
+  return true;
+}
+function applySyncedList(key, merged){
+  if(loadState !== 'ok') return;
+  const map = {
+    'patients-list': function(){ patients = merged; renderPatients(); },
+    'appointments-list': function(){ appointments = merged; renderAppointments(); renderCalendar(); },
+    'inventory-items': function(){ items = merged; renderItems(); },
+    'inventory-log': function(){ invLog = merged; renderInvLog(); },
+    'expenses-list': function(){ expenses = merged; renderExpenses(); },
+    'other-income-list': function(){ otherIncome = merged; renderIncome(); },
+    'ortho-patients-list': function(){ orthoPatients = merged; renderOrtho(); renderOrthoReport(); },
+    'audit-log': function(){ auditLog = merged; renderAudit(); },
+    'closed-months': function(){ closedMonths = merged; renderClosedMonths(); }
+  };
+  const fn = map[key];
+  if(fn){ try{ fn(); }catch(e){ console.warn('screen after sync', e); } }
+}
+
+/* one waiting change: merge with what the server holds now, never overwrite a newer record */
+async function syncOne(item){
+  const key = item.key;
+  const mine = safeParseList(item.data), base = safeParseList(item.base);
+  for(let attempt = 1; attempt <= 2; attempt++){
+    const meta = await restDocMeta(key);
+    const server = safeParseList(meta.value);
+    const hits = collisionsFor(base, mine, server);
+    if(hits.length && !item.force){
+      const cs = readConflicts().filter(c=>c.key !== key);
+      cs.push({ key: key, at: item.at, base: item.base, mine: item.data, server: meta.value, ids: hits.map(h=>String(h.id)), labels: hits.map(h=>recordLabel(h.server || h.mine)), seenAt: Date.now() });
+      writeConflicts(cs);
+      const q = readQueue(); q.items = q.items.filter(it=>it.key !== key); writeQueue(q);
+      console.warn('kept back for a decision: ' + key + ' (' + hits.length + ' record(s) changed elsewhere)');
+      return;
+    }
+    const merged = mergeListWithServer(base, mine, server);
+    try{
+      await writeListRest(key, merged, meta.updateTime);
+    }catch(e){
+      if(e.retry && attempt === 1){ console.warn('server moved while uploading ' + key + ' — merging again'); continue; }
+      throw e;
+    }
+    const q = readQueue(); q.items = q.items.filter(it=>it.key !== key); writeQueue(q);
+    loadedSnapshots[key] = JSON.stringify(merged);
+    applySyncedList(key, merged);
+    return;
+  }
+}
+
+async function syncNow(){
+  if(syncRunning) return;
+  const q = readQueue();
+  if(!q.items.length){ updateSyncStrip(); return; }
+  if(navigator.onLine === false){ updateSyncStrip(); return; }
+  syncRunning = true;
+  setSyncStrip('busy', 'بيتم رفع ' + q.items.length + ' تعديل…', false);
+  let failed = false;
+  for(const item of readQueue().items.slice()){
+    try{ await syncOne(item); }
+    catch(e){ failed = true; console.warn('sync stopped on ' + item.key, e); if(looksOffline(e)) break; }
+  }
+  syncRunning = false;
+  const left = readQueue().items.length;
+  if(!left && !failed){
+    const qq = readQueue(); qq.lastSync = Date.now(); writeQueue(qq);
+    setSyncStrip('ok', 'تم رفع التعديلات ✓ — آخر مزامنة ' + new Date().toLocaleString('ar-EG'), false);
+    setTimeout(updateSyncStrip, 10000);
+    if(window.__offlineSnapshot){ console.log('connection is back — loading live data'); loadAll(); return; }
+  }
+  updateSyncStrip();
+}
+
+function showConflictPanel(){
+  const cs = readConflicts();
+  const list = document.getElementById('cp-list');
+  if(!list) return;
+  list.innerHTML = '';
+  const intro = document.getElementById('cp-intro');
+  if(intro) intro.textContent = 'حد عدّل نفس السجلات من مكان تاني بعد آخر تحديث عندك. تعديلاتك محفوظة على الموبايل ومحصلش أي رفع — مفيش حاجة اتلغت من غير ما تقرري.';
+  cs.forEach(c=>{
+    const div = document.createElement('div'); div.className = 'cp-item';
+    const h = document.createElement('h4');
+    h.textContent = listLabel(c.key) + ' — ' + ((c.labels && c.labels.length) ? c.labels.join('، ') : (c.ids.length + ' سجل'));
+    const p = document.createElement('p');
+    p.textContent = 'تعديلك: ' + new Date(c.at).toLocaleString('ar-EG') + ' · نسخة السيرفر اتعدلت بعده.';
+    const b1 = document.createElement('button');
+    b1.textContent = 'خلي نسختي'; b1.style.background = 'var(--gold)'; b1.style.color = '#26221B';
+    b1.onclick = function(){ resolveConflict(c.key, 'mine'); };
+    const b2 = document.createElement('button');
+    b2.textContent = 'خلي نسخة السيرفر'; b2.style.background = 'var(--line)';
+    b2.onclick = function(){ resolveConflict(c.key, 'server'); };
+    div.appendChild(h); div.appendChild(p); div.appendChild(b1); div.appendChild(b2);
+    list.appendChild(div);
+  });
+  const panel = document.getElementById('conflict-panel');
+  if(panel) panel.style.display = 'flex';
+}
+function hideConflictPanel(){ const p = document.getElementById('conflict-panel'); if(p) p.style.display = 'none'; }
+
+function resolveConflict(key, choice){
+  const cs = readConflicts();
+  const c = cs.find(x=>x.key === key);
+  if(!c){ hideConflictPanel(); updateSyncStrip(); return; }
+  writeConflicts(cs.filter(x=>x.key !== key));
+  if(choice === 'mine'){
+    const q = readQueue();
+    q.items = q.items.filter(it=>it.key !== key);
+    q.items.push({ key: key, base: c.base, data: c.mine, at: c.at, force: true });
+    writeQueue(q);
+    hideConflictPanel(); updateSyncStrip();
+    syncNow();
+    return;
+  }
+  loadedSnapshots[key] = c.server || '[]';
+  applySyncedList(key, safeParseList(c.server));
+  hideConflictPanel(); updateSyncStrip();
+  showSaveError('اتلغى تعديلك على ' + listLabel(key) + ' — الشاشة بقت على نسخة السيرفر.');
 }
 
 /* ============ MONTHLY CLOSING ============ */
@@ -3176,7 +3450,7 @@ if(location.hash === '#display'){
 /* the app shell is kept for offline use so the system opens with no connection.
  * The page fills the same cache the worker serves from, so the shell is there even when the
  * browser skips the worker's own install step. Keep SHELL_CACHE in step with VERSION in sw.js. */
-const SHELL_CACHE = 'clinic-shell-v3';
+const SHELL_CACHE = 'clinic-shell-v4';
 const SHELL_URLS = ['./','./index.html','./requests.html','./manifest.webmanifest',
   './icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png','./icons/apple-touch-icon.png',
   'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js',
@@ -3198,7 +3472,14 @@ async function precacheShell(){
     console.log('offline shell kept in '+SHELL_CACHE);
   }catch(e){ console.warn('offline shell not refreshed', e); }
 }
-window.addEventListener('online', function(){ precacheShell(); });
+window.addEventListener('online', function(){
+  precacheShell();
+  if(window.__offlineSnapshot){ loadAll(); return; }
+  syncNow();
+});
+setInterval(function(){
+  if(pendingCount() && navigator.onLine !== false && !syncRunning && loadState === 'ok') syncNow();
+}, 45000);
 if('serviceWorker' in navigator){
   window.addEventListener('load', function(){
     navigator.serviceWorker.register('sw.js').then(function(r){ console.log('offline shell ready:', r.scope); })
