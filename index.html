@@ -3015,8 +3015,8 @@ function renderExpenses(){
     const monthTotal = rows.reduce((sum,e)=>sum + (Number(e.amount)||0), 0);
     const open = expOpenMonths.has(k);
     html += '<tr class="exp-month-head' + (open ? ' open' : '') + '" data-month-key="' + k + '" onclick="toggleExpMonth(\'' + k + '\')">'
-      + '<td colspan="6"><span class="exp-arrow">' + (open ? '▾' : '▸') + '</span> <b>' + expMonthLabel(k) + '</b>'
-      + '<span class="exp-month-meta">' + rows.length + ' مصروف · إجمالي الشهر: ' + fmt(monthTotal) + '</span></td></tr>';
+      + '<td colspan="6"><span class="exp-arrow">' + (open ? '▾' : '▸') + '</span><b>' + expMonthLabel(k) + '</b>'
+      + '<span class="exp-month-meta"> · ' + rows.length + ' مصروف · إجمالي الشهر: ' + fmt(monthTotal) + '</span></td></tr>';
     rows.forEach(e=>{
       const t = expenseType(e);
       html += '<tr class="exp-row" data-month="' + k + '"' + (open ? '' : ' style="display:none"') + '>'
@@ -3527,7 +3527,7 @@ if(location.hash === '#display'){
 /* the app shell is kept for offline use so the system opens with no connection.
  * The page fills the same cache the worker serves from, so the shell is there even when the
  * browser skips the worker's own install step. Keep SHELL_CACHE in step with VERSION in sw.js. */
-const SHELL_CACHE = 'clinic-shell-v8';
+const SHELL_CACHE = 'clinic-shell-v9';
 const SHELL_URLS = ['./','./index.html','./requests.html','./manifest.webmanifest',
   './icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png','./icons/apple-touch-icon.png',
   'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js',
