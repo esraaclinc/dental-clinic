@@ -208,6 +208,13 @@
   .cp-item p{margin:0 0 8px;font-size:12.5px;color:var(--ink-soft);line-height:1.7;}
   .cp-item button{border:0;border-radius:8px;padding:6px 12px;font-family:inherit;font-weight:700;cursor:pointer;margin-inline-end:8px;}
 
+  /* ---- Expenses grouped by month ---- */
+  .exp-month-head{cursor:pointer;background:#F3EBD9;}
+  .exp-month-head td{padding:10px 12px;font-size:13px;color:var(--teal-deep);}
+  .exp-month-head:hover td{background:#EBDFC4;}
+  .exp-month-head .exp-arrow{display:inline-block;width:14px;color:var(--gold);font-weight:800;}
+  .exp-month-head .exp-month-meta{font-weight:600;font-size:11.5px;color:var(--ink-soft);margin-inline-start:10px;}
+
   /* ---- Doctor display screen ---- */
   #display-root{display:none;min-height:100vh;background:linear-gradient(135deg,var(--teal-deep),#1a1a1c);padding:30px;}
   .display-head{display:flex;align-items:center;gap:16px;margin-bottom:24px;}
@@ -2941,6 +2948,8 @@ async function addExpense(){
     return;
   }
   pendingExpense = null;
+  if(!expOpenMonths) expOpenMonths = new Set();
+  expOpenMonths.add(expMonthKey(entry.date));    // the month she just added to opens itself
   logAction('إضافة مصروف', desc+' — '+fmt(amount));
   ['e-desc','e-amount','e-date'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('e-type').value = 'clinic';
@@ -2956,6 +2965,24 @@ function deleteExpense(id){
   logAction('حذف مصروف', e?e.desc:'');
   renderExpenses();
 }
+/* the expenses screen shows one section per month, each one opened on its own */
+const AR_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+let expOpenMonths = null;          // which months are open; set on the first draw
+function expMonthKey(dateStr){
+  const m = /^(\d{4})-(\d{2})/.exec(String(dateStr||''));
+  return m ? (m[1] + '-' + m[2]) : 'none';
+}
+function expMonthLabel(key){
+  if(key === 'none') return 'بدون تاريخ';
+  const parts = key.split('-');
+  const mo = Number(parts[1]);
+  return 'شهر ' + (AR_MONTHS[mo-1] || parts[1]) + ' ' + parts[0];
+}
+function toggleExpMonth(key){
+  if(!expOpenMonths) expOpenMonths = new Set();
+  if(expOpenMonths.has(key)) expOpenMonths.delete(key); else expOpenMonths.add(key);
+  renderExpenses();
+}
 function renderExpenses(){
   const q = (document.getElementById('filter-expenses').value||'').trim();
   const typeFilter = document.getElementById('filter-exp-type').value;
@@ -2966,17 +2993,43 @@ function renderExpenses(){
   if(from) list = list.filter(e=>e.date >= from);
   if(to) list = list.filter(e=>e.date <= to);
   const body = document.getElementById('expenses-body');
-  body.innerHTML = list.map(e=>{
-    const t = expenseType(e);
-    return `<tr>
-      <td><b>${escapeHtml(e.desc)}</b></td>
-      <td>${t==='personal' ? '<span class="badge badge-status">شخصي</span>' : '<span class="badge badge-ok">عيادة</span>'}</td>
-      <td>${escapeHtml(e.cat)}</td>
-      <td class="amount">${fmt(e.amount)}</td>
-      <td class="muted">${e.date}</td>
-      <td>${canEdit('expenses') ? `<button class="btn btn-danger btn-sm" onclick="deleteExpense(${e.id})">حذف</button>` : ''}</td>
-    </tr>`;
-  }).join('');
+  const nowD = new Date();
+  const nowKey = nowD.getFullYear() + '-' + String(nowD.getMonth()+1).padStart(2,'0');
+  if(!expOpenMonths) expOpenMonths = new Set([nowKey]);
+  const groups = new Map();
+  list.forEach(e=>{
+    const k = expMonthKey(e.date);
+    if(!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  });
+  const monthKeys = Array.from(groups.keys()).sort((a,b)=>{
+    if(a === 'none') return 1;
+    if(b === 'none') return -1;
+    return a < b ? 1 : (a > b ? -1 : 0);
+  });
+  const filtering = !!(q || typeFilter || from || to);
+  if(filtering) monthKeys.forEach(k=>expOpenMonths.add(k));   // a filter opens every month that matched
+  let html = '';
+  monthKeys.forEach(k=>{
+    const rows = groups.get(k).slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+    const monthTotal = rows.reduce((sum,e)=>sum + (Number(e.amount)||0), 0);
+    const open = expOpenMonths.has(k);
+    html += '<tr class="exp-month-head' + (open ? ' open' : '') + '" data-month-key="' + k + '" onclick="toggleExpMonth(\'' + k + '\')">'
+      + '<td colspan="6"><span class="exp-arrow">' + (open ? '▾' : '▸') + '</span> <b>' + expMonthLabel(k) + '</b>'
+      + '<span class="exp-month-meta">' + rows.length + ' مصروف · إجمالي الشهر: ' + fmt(monthTotal) + '</span></td></tr>';
+    rows.forEach(e=>{
+      const t = expenseType(e);
+      html += '<tr class="exp-row" data-month="' + k + '"' + (open ? '' : ' style="display:none"') + '>'
+        + '<td><b>' + escapeHtml(e.desc) + '</b></td>'
+        + '<td>' + (t==='personal' ? '<span class="badge badge-status">شخصي</span>' : '<span class="badge badge-ok">عيادة</span>') + '</td>'
+        + '<td>' + escapeHtml(e.cat) + '</td>'
+        + '<td class="amount">' + fmt(e.amount) + '</td>'
+        + '<td class="muted">' + e.date + '</td>'
+        + '<td>' + (canEdit('expenses') ? '<button class="btn btn-danger btn-sm" onclick="deleteExpense(' + e.id + ')">حذف</button>' : '') + '</td>'
+        + '</tr>';
+    });
+  });
+  body.innerHTML = html;
   document.getElementById('expenses-empty').style.display = list.length?'none':'block';
   const clinicTotal = list.filter(e=>expenseType(e)==='clinic').reduce((s,e)=>s+e.amount,0);
   const personalTotal = list.filter(e=>expenseType(e)==='personal').reduce((s,e)=>s+e.amount,0);
@@ -3474,7 +3527,7 @@ if(location.hash === '#display'){
 /* the app shell is kept for offline use so the system opens with no connection.
  * The page fills the same cache the worker serves from, so the shell is there even when the
  * browser skips the worker's own install step. Keep SHELL_CACHE in step with VERSION in sw.js. */
-const SHELL_CACHE = 'clinic-shell-v7';
+const SHELL_CACHE = 'clinic-shell-v8';
 const SHELL_URLS = ['./','./index.html','./requests.html','./manifest.webmanifest',
   './icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png','./icons/apple-touch-icon.png',
   'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js',
