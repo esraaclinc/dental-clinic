@@ -813,6 +813,31 @@
 </div>
 
 <!-- ================= PATIENT MODAL ================= -->
+<div class="modal-overlay" id="usage-modal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><h3 id="usage-title">جرد/خصم</h3><div class="m-sub" id="usage-avail">—</div></div>
+      <button class="modal-close" onclick="closeUsage()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <label>الكمية المطلوب خصمها
+          <input id="usage-qty" type="number" step="any" min="0" placeholder="0"
+                 onkeydown="if(event.key==='Enter'){event.preventDefault();confirmUsage();}">
+        </label>
+        <label>ملاحظة (اختياري)
+          <input id="usage-note" type="text" placeholder="جرد/استخدام">
+        </label>
+      </div>
+      <div id="usage-warn" style="display:none;color:var(--danger);font-size:12.5px;font-weight:700;margin-bottom:10px;"></div>
+      <div class="form-actions">
+        <button class="btn btn-primary" onclick="confirmUsage()">خصم من المخزون</button>
+        <button class="btn btn-ghost" onclick="closeUsage()">إلغاء</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="patient-modal">
   <div class="modal-card">
     <div class="modal-head">
@@ -2838,15 +2863,43 @@ function addPurchaseToItem(id){
   logAction('مشترى مخزون', it.name+' +'+qty);
   renderItems(); renderInvLog();
 }
+let usageItemId = null;
 function recordUsage(id){
   const it = items.find(x=>x.id===id); if(!it) return;
-  const qty = parseFloat(prompt('كمية الجرد/الاستخدام المطلوب خصمها من "'+it.name+'" (المتاح: '+it.qty+'):'));
-  if(!qty || qty<=0) return;
-  if(qty > it.qty){ if(!confirm('الكمية أكبر من الرصيد المتاح ('+it.qty+'). تتابع وتخليه بالسالب؟')) return; }
-  const note = prompt('ملاحظة (اختياري):') || 'جرد/استخدام';
+  usageItemId = id;
+  document.getElementById('usage-title').textContent = 'جرد/خصم من «'+it.name+'»';
+  document.getElementById('usage-avail').textContent = 'المتاح حاليًا: '+fmt(it.qty)+' '+(it.unit||'');
+  document.getElementById('usage-qty').value = '';
+  document.getElementById('usage-note').value = '';
+  const warn = document.getElementById('usage-warn');
+  warn.style.display = 'none'; warn.textContent = '';
+  document.getElementById('usage-modal').classList.add('open');
+  setTimeout(function(){ const q = document.getElementById('usage-qty'); if(q) q.focus(); }, 60);
+}
+function closeUsage(){
+  const m = document.getElementById('usage-modal');
+  if(m) m.classList.remove('open');
+  usageItemId = null;
+}
+function usageWarn(msg){
+  const w = document.getElementById('usage-warn');
+  if(!w) return;
+  w.textContent = msg; w.style.display = 'block';
+}
+function confirmUsage(){
+  const it = items.find(x=>x.id===usageItemId);
+  if(!it){ closeUsage(); return; }
+  const raw = document.getElementById('usage-qty').value;
+  const qty = parseFloat(raw);
+  if(!qty || qty <= 0){ usageWarn('اكتبي كمية أكبر من صفر.'); return; }
+  if(qty > it.qty){
+    if(!confirm('الكمية أكبر من الرصيد المتاح ('+fmt(it.qty)+'). تتابع وتخليه بالسالب؟')) return;
+  }
+  const note = (document.getElementById('usage-note').value||'').trim() || 'جرد/استخدام';
   it.qty -= qty;
+  closeUsage();
   saveList('inventory-items', items);
-  invLog.unshift({ id:Date.now(), itemId:id, itemName:it.name, type:'usage', qty, note, date:todayStr() });
+  invLog.unshift({ id:Date.now(), itemId:it.id, itemName:it.name, type:'usage', qty, note, date:todayStr() });
   saveList('inventory-log', invLog);
   logAction('جرد/خصم مخزون', it.name+' -'+qty);
   renderItems(); renderInvLog();
@@ -3527,7 +3580,7 @@ if(location.hash === '#display'){
 /* the app shell is kept for offline use so the system opens with no connection.
  * The page fills the same cache the worker serves from, so the shell is there even when the
  * browser skips the worker's own install step. Keep SHELL_CACHE in step with VERSION in sw.js. */
-const SHELL_CACHE = 'clinic-shell-v9';
+const SHELL_CACHE = 'clinic-shell-v10';
 const SHELL_URLS = ['./','./index.html','./requests.html','./manifest.webmanifest',
   './icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png','./icons/apple-touch-icon.png',
   'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js',
